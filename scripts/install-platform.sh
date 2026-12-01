@@ -215,7 +215,6 @@ if [ "$SCOPE" = "project" ]; then
     cp "$HARNESS_ROOT/scripts/engines/"*.sh "$TARGET_ROOT/scripts/engines/"
     cp "$HARNESS_ROOT/scripts/dashboard/server.py" "$TARGET_ROOT/scripts/dashboard/server.py"
     cp "$HARNESS_ROOT/scripts/dashboard/web/"* "$TARGET_ROOT/scripts/dashboard/web/"
-    cp "$HARNESS_ROOT/config/model-policy.tsv" "$TARGET_ROOT/config/model-policy.tsv"
     if [ ! -f "$TARGET_ROOT/config/harness.json" ]; then
       cp "$HARNESS_ROOT/config/harness.json" "$TARGET_ROOT/config/harness.json"
     fi

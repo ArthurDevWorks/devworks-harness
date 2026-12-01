@@ -73,7 +73,7 @@ scripts/install-platform.sh --platform codex,antigravity --scope project --root 
 O instalador copia:
 - **Skills canônicos:** `init`, `plan`, `task-builder` e `ai-context` para os diretórios esperados por cada engine (`.agents/skills/`, `.claude/skills/`, `.opencode/skills/`).
 - **Runtime e scripts:** `scripts/ralph.sh`, `scripts/ralph-web.sh`, `scripts/ralph-watch.sh`, `scripts/harness.sh`, adaptadores `scripts/engines/` e dashboard web `scripts/dashboard/`.
-- **Configuração:** `config/harness.json`, `config/model-policy.tsv` e `config/coding-style-profile.md`.
+- **Configuração:** `config/harness.json` e `config/coding-style-profile.md`.
 
 ### 3.2 Atualizar uma Instalação Existente
 
@@ -130,7 +130,7 @@ Acesse **`http://127.0.0.1:7331`**. No painel web você pode:
 3. **Selecionar fases:** Filtrar fases pendentes, selecionar todas ou marcar fases específicas via checkboxes.
 4. **Disparar o run:** Iniciar a execução e acompanhar o fluxo por fase e tarefa.
 5. **Logs ao vivo:** Visualizar o output das sessões em tempo real com auto-scroll.
-6. **Encerrar execução:** Interromper o run a qualquer momento com o botão **"Encerrar Ralph"** (`/api/stop`), preservando o estado e alterações locais com segurança.
+6. **Encerrar execução:** Interromper o run a qualquer momento com o botão **"Encerrar Ralph"** (`/api/v1/runs/current/stop`), preservando o estado e alterações locais com segurança.
 
 ### 5.2 Modo Headless (Terminal)
 
@@ -141,7 +141,7 @@ Para rodar diretamente no terminal sem abrir interface gráfica:
 ./scripts/ralph.sh --headless --engine codex .spec/features/minha-feature
 
 # Fila de prioridade multi-engine e execução de fases específicas
-./scripts/ralph.sh --model-queue antigravity:gemini-4-argon-high,codex:gpt-6.2-sol --phases 1,3 .spec/features/minha-feature
+./scripts/ralph.sh --model-queue antigravity:gemini-4-neon-high,codex:gpt-6.2-sol --phases 1,3 .spec/features/minha-feature
 
 # Especificando comando de teste e tolerância a falhas
 ./scripts/ralph.sh --engine claude --test-cmd "npm test" --keep-going .spec/features/minha-feature
@@ -169,7 +169,7 @@ scripts/harness.sh resume .spec/features/minha-feature
 O Ralph oferece suporte nativo a filas cross-engine (`--model-queue` e `--verify-queue` na CLI ou `priority_queue` / `verify_queue` em `config/harness.json`):
 
 ```bash
-./scripts/ralph.sh --model-queue antigravity:gemini-4-argon-high,codex:gpt-6.2-sol,claude:sonnet
+./scripts/ralph.sh --model-queue antigravity:gemini-4-neon-high,codex:gpt-6.2-sol,claude:sonnet
 ```
 
 ### Comportamento em Limite de Cota (Rate Limit / 429)

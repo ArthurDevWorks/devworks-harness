@@ -113,7 +113,6 @@
 #   RALPH_VERIFY_MODEL       modelo do verificador (default: sonnet no claude)
 #   RALPH_EXECUTION_PROFILE  routine | standard | complex (default: standard)
 #   RALPH_IMPLEMENTATION_MODEL fixa um unico modelo e desliga o fallback de modelo
-#   RALPH_MODEL_POLICY       arquivo de politica (default: config/model-policy.tsv)
 #   RALPH_MAX_CYCLES         ciclos de correcao por fase (default: 3)
 #   RALPH_MAX_LIMIT_WAITS    esperas consecutivas por limite, por fase (default: 20)
 #   RALPH_LIMIT_WAIT_DEFAULT fallback de espera em segundos (default: 1800)
@@ -244,7 +243,6 @@ ANTIGRAVITY_TIMEOUT="${RALPH_ANTIGRAVITY_TIMEOUT:-30m}"
 IMPLEMENTATION_TIMEOUT="${RALPH_IMPLEMENTATION_TIMEOUT:-1800}"
 VERIFICATION_TIMEOUT="${RALPH_VERIFICATION_TIMEOUT:-300}"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-MODEL_POLICY="${RALPH_MODEL_POLICY:-$SCRIPT_DIR/../config/model-policy.tsv}"
 HARNESS_CONFIG="$SCRIPT_DIR/../config/harness.json"
 
 # A configuracao compartilhada pelo menu e pelo Ralph Web so preenche valores
@@ -421,19 +419,6 @@ normalize_route() {
   printf '%s:%s' "$ENGINE" "$raw"
 }
 
-policy_models() {
-  local role="$1"
-  [ -f "$MODEL_POLICY" ] || return 1
-  awk -F '|' -v role="$role" '
-    $0 !~ /^#/ && $1 == role {
-      for (i = 2; i <= NF; i++) if ($i != "") print $i
-      found = 1
-      exit
-    }
-    END { if (!found) exit 1 }
-  ' "$MODEL_POLICY"
-}
-
 parse_route_csv() {
   local csv="$1" item trimmed
   local -a items=()
@@ -466,22 +451,6 @@ load_model_policy() {
   elif [ -n "$IMPLEMENTATION_MODEL" ]; then
     IMPLEMENTATION_ROUTES=("$(normalize_route "$IMPLEMENTATION_MODEL")")
     IMPLEMENTATION_MODEL=$(route_model "${IMPLEMENTATION_ROUTES[0]}")
-  elif [ "$ENGINE" = "antigravity" ]; then
-    case "$EXECUTION_PROFILE" in
-      routine|standard|complex) ;;
-      *)
-        fail "Perfil invalido: $EXECUTION_PROFILE. Use routine, standard ou complex."
-        exit 1
-        ;;
-    esac
-    local model
-    while IFS= read -r model; do IMPLEMENTATION_ROUTES+=("antigravity:$model"); done \
-      < <(policy_models "execution-$EXECUTION_PROFILE")
-    if [ "${#IMPLEMENTATION_ROUTES[@]}" -eq 0 ]; then
-      fail "Politica sem modelos para execution-$EXECUTION_PROFILE: $MODEL_POLICY"
-      exit 1
-    fi
-    IMPLEMENTATION_MODEL=$(route_model "${IMPLEMENTATION_ROUTES[0]}")
   else
     IMPLEMENTATION_ROUTES=("$ENGINE:")
   fi
@@ -499,15 +468,6 @@ load_model_policy() {
     VERIFY_MODEL=$(route_model "${VERIFY_ROUTES[0]}")
   elif [ -n "$MODEL_QUEUE_ARG" ]; then
     VERIFY_ROUTES=("${IMPLEMENTATION_ROUTES[@]}")
-  elif [ "$ENGINE" = "antigravity" ]; then
-    local vmodel
-    while IFS= read -r vmodel; do VERIFY_ROUTES+=("antigravity:$vmodel"); done \
-      < <(policy_models verify)
-    if [ "${#VERIFY_ROUTES[@]}" -eq 0 ]; then
-      fail "Politica sem modelos para verify: $MODEL_POLICY"
-      exit 1
-    fi
-    VERIFY_MODEL=$(route_model "${VERIFY_ROUTES[0]}")
   elif [ "$ENGINE" = "claude" ]; then
     VERIFY_MODEL="sonnet"
     VERIFY_ROUTES=("claude:sonnet")
@@ -839,11 +799,6 @@ preflight_checks() {
       exit 1
       ;;
   esac
-
-  if [ "$ENGINE" = "antigravity" ] && [ -z "$MODEL_QUEUE_ARG" ] && [ ! -f "$MODEL_POLICY" ] && [ -z "$IMPLEMENTATION_MODEL" ]; then
-    fail "Politica de modelos nao encontrada: $MODEL_POLICY"
-    exit 1
-  fi
 
   load_model_policy
 

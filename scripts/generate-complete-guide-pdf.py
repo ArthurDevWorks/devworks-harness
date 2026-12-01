@@ -282,7 +282,7 @@ def build_complete_story() -> list:
             [
                 ["scripts/ralph.sh", "Orquestrador principal"],
                 ["scripts/engines/", "Adaptadores Codex, Claude, OpenCode e Antigravity"],
-                ["config/model-policy.tsv", "Política de modelos do Antigravity"],
+                ["config/harness.json", "Engines habilitadas, filas de prioridade e limites"],
                 ["scripts/ralph-watch.sh", "Painel de terminal"],
                 ["scripts/ralph-web.sh", "Dashboard web local"],
                 ["skills/", "Fonte canônica: init, plan, task-builder e ai-context"],
@@ -340,27 +340,24 @@ def build_complete_story() -> list:
         PageBreak(),
     ]
 
-    story += section("6", "Política de modelos do Antigravity", "QUALIDADE ONDE IMPORTA; VELOCIDADE NO VOLUME")
+    story += section("6", "Seleção dinâmica de modelos e filas", "DESCOBERTA AUTOMÁTICA PELAS CLIS")
     story += [
-        para("Gemini 4 Argon atende planejamento e execução complexa; Gemini 3.8 Flash cobre execução recorrente. Claude Opus 5.5 e Sonnet 5.5 são fallbacks e modelos de verificação. Os IDs são validados com agy models e podem variar por conta."),
+        para("O Ralph Web consulta diretamente as CLIs instaladas (agy models, codex debug models, opencode models e aliases do Claude) para listar os modelos disponíveis na sua máquina e montar filas de prioridade em config/harness.json — sem depender de tabelas estáticas."),
         grid(
-            ["Papel/perfil", "Primário", "Fallback 1", "Fallback 2"],
+            ["Engine", "Descoberta automática", "Uso típico na fila"],
             [
-                ["Plan", "Gemini 4 Argon High", "Claude Opus 5.5 High", "Gemini 3.8 Flash High"],
-                ["Task Builder", "Gemini 4 Argon High", "Claude Opus 5.5 High", "Gemini 3.8 Flash High"],
-                ["Execução routine", "Gemini 3.8 Flash Medium", "Gemini 3.8 Flash High", "Gemini 4 Argon Medium"],
-                ["Execução standard", "Gemini 4 Argon Medium", "Gemini 3.8 Flash High", "Claude Opus 5.5 High"],
-                ["Execução complex", "Gemini 4 Argon High", "Claude Opus 5.5 High", "Gemini 3.8 Flash High"],
-                ["Verificação", "Claude Sonnet 5.5 High", "Gemini 3.8 Flash High", "-"],
+                ["Antigravity", "agy models", "antigravity:gemini-4-neon-high (ou modelo da sua conta)"],
+                ["Codex", "codex debug models", "codex:gpt-6.2-sol"],
+                ["OpenCode", "opencode models", "opencode:<provedor>/<modelo>"],
+                ["Claude Code", "Aliases oficiais", "claude:sonnet / claude:opus / claude:haiku"],
             ],
-            [34, 48, 47, 45],
+            [32, 52, 90],
             font="Tiny",
         ),
         Spacer(1, 5 * mm),
-        code("# Rotina simples\n./scripts/ralph.sh --engine antigravity --profile routine PHASES.md\n\n# Padrão recomendado\n./scripts/ralph.sh --engine antigravity --profile standard PHASES.md\n\n# Arquitetura/refatoração difícil\n./scripts/ralph.sh --engine antigravity --profile complex PHASES.md"),
-        para("Quando ocorre limite de uso do modelo atual, o Ralph tenta o próximo modelo da mesma rota e continua a mesma fase. Se todas as rotas estiverem esgotadas, ele aguarda o reset. Falha de teste ou gate vermelho não troca o modelo automaticamente: ela abre um ciclo normal de correção."),
-        para("No MVP atual, o Ralph aplica automaticamente somente as rotas execution-* e verify. Para Plan e Task Builder, selecione a rota definida na política dentro da interface da engine; a Skill preserva o mesmo contrato de saída."),
-        callout("CONFIGURAÇÃO CENTRAL", "Edite config/model-policy.tsv para ajustar a ordem corporativa. Evite espalhar nomes de modelos em scripts e documentação de projeto.", YELLOW),
+        code("# Selecionar fila multi-engine pela CLI (--model-queue)\n./scripts/ralph.sh --model-queue antigravity:gemini-4-neon-high,codex:gpt-6.2-sol PHASES.md\n\n# Ou abrir o Ralph Web para montar e salvar a fila visualmente\n./scripts/ralph.sh"),
+        para("Quando ocorre limite de uso do modelo atual, o Ralph tenta o próximo item da fila (inclusive trocando de engine) e continua a mesma fase sem consumir ciclo de correção. Se toda a fila estiver esgotada, ele aguarda o reset. Falha de teste ou gate vermelho não troca o modelo: abre um ciclo normal de correção."),
+        callout("CONFIGURAÇÃO CENTRAL", "Monte e salve priority_queue e verify_queue pelo Ralph Web (ou em config/harness.json). Sem fila definida, cada engine usa o modelo padrão da própria CLI.", YELLOW),
         PageBreak(),
     ]
 
@@ -541,7 +538,7 @@ def build_complete_story() -> list:
             [
                 ["CLI não encontrada", "Instalar a engine e confirmar --version"],
                 ["Falha de autenticação", "Abrir a CLI interativa e concluir o login oficial"],
-                ["Antigravity sem modelo", "Executar agy models e atualizar model-policy.tsv"],
+                ["Modelo indisponível", "Conferir agy models / codex debug models e ajustar a fila no Ralph Web"],
                 ["G0 vermelho", "Ler o final do log da sessão e o evento terminal"],
                 ["G2 vermelho", "Executar o mesmo comando de teste fora do Ralph"],
                 ["G3 vermelho", "Ler o log verify; identificar tasks INCOMPLETE"],

@@ -901,10 +901,14 @@ if case_enabled new-engine-limit; then
 
   d=$(new_case agy-limit)
   rc=$(run_ralph "$d" limit-generic --engine antigravity --test-cmd "$d/test.sh" --max-cycles 1)
-  assert_eq 0 "$rc" "Antigravity retoma apos limite"
+  assert_eq 0 "$rc" "Antigravity retoma apos limite sem model-policy"
   assert_contains "$d/out.log" "Limite de uso atingido" "limite Antigravity detectado"
-  assert_contains "$d/state/agy_impl_model_history" "gemini-4-argon-medium" "perfil standard iniciou no Gemini 4 Argon Medium"
-  assert_contains "$d/state/agy_impl_model_history" "gemini-3.8-flash-high" "limite acionou fallback para Flash High"
+
+  d=$(new_case agy-queue-limit)
+  rc=$(run_ralph "$d" limit-generic --model-queue antigravity:gemini-4-neon-medium,antigravity:gemini-4-hydrogen-high --test-cmd "$d/test.sh" --max-cycles 1)
+  assert_eq 0 "$rc" "Antigravity com --model-queue retoma apos limite"
+  assert_contains "$d/state/agy_impl_model_history" "gemini-4-neon-medium" "fila iniciou no primeiro modelo Antigravity"
+  assert_contains "$d/state/agy_impl_model_history" "gemini-4-hydrogen-high" "limite acionou fallback para segundo modelo na fila"
   assert_contains "$d/out.log" "Continuando a mesma fase" "fallback preservou a fase corrente"
 fi
 
@@ -1838,7 +1842,6 @@ if case_enabled harness-preserve-config; then
   cp "$RALPH" "$d/repo/scripts/ralph.sh"
   cp "$ROOT/scripts/harness.sh" "$d/repo/scripts/harness.sh"
   cp "$ROOT/scripts/engines/"*.sh "$d/repo/scripts/engines/"
-  cp "$ROOT/config/model-policy.tsv" "$d/repo/config/model-policy.tsv"
   chmod +x "$d/repo/scripts/ralph.sh" "$d/repo/scripts/harness.sh" "$d/repo/scripts/engines/"*.sh
 
   cat > "$d/repo/config/harness.json" <<'JSON'

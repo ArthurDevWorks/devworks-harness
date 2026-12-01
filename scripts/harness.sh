@@ -5,6 +5,16 @@ ROOT="$(pwd)"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CONFIG="$ROOT/config/harness.json"
 
+PYTHON_CMD=()
+if command -v python3 >/dev/null 2>&1 && python3 -c '' </dev/null 2>/dev/null; then
+  PYTHON_CMD=(python3)
+elif [ -x /Library/Developer/CommandLineTools/usr/bin/python3 ] && arch -arm64 /Library/Developer/CommandLineTools/usr/bin/python3 -c '' </dev/null 2>/dev/null; then
+  PYTHON_CMD=(arch -arm64 /Library/Developer/CommandLineTools/usr/bin/python3)
+else
+  echo "python3 nao encontrado ou incompatível." >&2
+  exit 1
+fi
+
 usage() {
   cat <<'EOF'
 Uso: scripts/harness.sh configure|run|resume [opcoes] [PHASES.md]
@@ -16,7 +26,7 @@ EOF
 }
 
 read_config() {
-  python3 - "$CONFIG" <<'PY'
+  "${PYTHON_CMD[@]}" - "$CONFIG" <<'PY'
 import json, sys
 p=sys.argv[1]
 try:
@@ -47,7 +57,7 @@ configure() {
   HARNESS_IMPLEMENTATION_MODEL="$implementation" \
     HARNESS_VERIFICATION_MODEL="$verification" \
     HARNESS_PRIORITY_QUEUE="$priority_queue" \
-    HARNESS_VERIFY_QUEUE="$verify_queue" python3 - "$CONFIG" <<'PY'
+    HARNESS_VERIFY_QUEUE="$verify_queue" "${PYTHON_CMD[@]}" - "$CONFIG" <<'PY'
 import json, os, sys
 path = sys.argv[1]
 default = {

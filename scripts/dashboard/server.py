@@ -185,29 +185,7 @@ class RalphStore:
             except (OSError, subprocess.SubprocessError):
                 pass
 
-        # Fallback: config/model-policy.tsv quando offline ou em ambiente sem agy models
-        policy_path = self.repo / "config" / "model-policy.tsv"
-        if policy_path.is_file():
-            try:
-                for line in policy_path.read_text(encoding="utf-8").splitlines():
-                    if not line or line.startswith("#"):
-                        continue
-                    cols = line.split("|")
-                    if cols[0] not in {"execution-routine", "execution-standard", "execution-complex", "verify"}:
-                        continue
-                    for model_id in cols[1:]:
-                        model_id = model_id.strip()
-                        if model_id and model_id not in seen:
-                            seen.add(model_id)
-                            models.append({
-                                "engine": "antigravity",
-                                "id": model_id,
-                                "label": model_id,
-                                "route": f"antigravity:{model_id}",
-                            })
-            except OSError:
-                pass
-        return "model-policy.tsv", models
+        return "agy", models
 
     def _discover_codex_models(self) -> tuple[str, list[dict]]:
         payload: object = None

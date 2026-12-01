@@ -170,29 +170,20 @@ OpenCode recebe o prompt pelo `stdin` e publica eventos JSON. Antigravity usa
 `agy` em modo headless com `--output-format stream-json`. Cada sessão possui
 timeout configurável (`RALPH_IMPLEMENTATION_TIMEOUT` e `RALPH_VERIFICATION_TIMEOUT`).
 
-### 2.6 Política de modelos por engine
+### 2.6 Seleção dinâmica de modelos e filas
 
-A rota configurável em `config/model-policy.tsv` é aplicada automaticamente pelo
-Antigravity (`agy`):
+O painel **Ralph Web** descobre automaticamente os modelos disponíveis em cada
+CLI instalada (`agy models`, `codex debug models`, `opencode models` e aliases
+do Claude) e permite montar as filas `priority_queue` e `verify_queue` em
+`config/harness.json` — sem depender de tabelas estáticas de modelos.
 
-| Papel/perfil Antigravity | Primário | Fallbacks |
-|---|---|---|
-| Plan e Task Builder | Gemini 4 Argon High | Claude Opus 5.5 High → Gemini 3.8 Flash High |
-| `routine` | Gemini 3.8 Flash Medium | Flash High → Gemini 4 Argon Medium |
-| `standard` | Gemini 4 Argon Medium | Flash High → Claude Opus 5.5 High |
-| `complex` | Gemini 4 Argon High | Claude Opus 5.5 High → Flash High |
-| Verificação | Claude Sonnet 5.5 High | Gemini 3.8 Flash High |
+Pela linha de comando, você pode usar `--model-queue` / `--verify-queue` (ou
+deixar sem modelo explícito para usar o padrão da própria CLI):
 
-Para as demais CLIs, modelos recomendados por faixa de trabalho:
-
-| Engine | Rotina | Padrão | Planejamento/tarefa difícil |
-|---|---|---|---|
-| Codex | `gpt-6-luna` | `gpt-6.1-sol` | `gpt-6.1-sol` com maior raciocínio |
-| Claude Code | `haiku` | `sonnet` | `opus` ou `fable` para trabalho complexo |
-| OpenCode | Flash/Luna rápido | Sonnet ou GPT-6.1 Sol | Opus ou Fable |
-
-No OpenCode, consulte os IDs com `opencode models`; no Claude Code, use os
-aliases oficiais (`sonnet`, `opus`, `haiku`).
+- **Codex:** `codex debug models` lista os modelos disponíveis.
+- **Claude Code:** aliases oficiais (`sonnet`, `opus`, `haiku`).
+- **OpenCode:** `opencode models` lista os modelos configurados por provedor.
+- **Antigravity:** `agy models` lista os modelos disponíveis na sua conta.
 
 ## 3. O que o Ralph garante (Os quatro gates)
 
