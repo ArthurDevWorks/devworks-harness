@@ -267,6 +267,8 @@ function currentConfig(){
   };
 }
 
+function formatTokens(value){const n=Number(value);return Number.isFinite(n)&&n>0?n.toLocaleString('pt-BR'):'—'}
+
 function render(state){
   const run=state.run||{meta:{}};
   const m=run.meta||{}, phases=state.phases||[];
@@ -275,7 +277,8 @@ function render(state){
   $('#summary').innerHTML=`<div><b>Projeto:</b> ${esc(m.project)}<br><b>Engine:</b> ${esc(m.engine)}<br><b>Modelo:</b> ${esc(m.model)}<br><b>Perfil:</b> ${esc(m.profile)}<br><b>Status:</b> ${status(m.status||'pending')}</div><div><b>Run:</b> ${esc(run.id||m.run)}<br><b>PID:</b> ${esc(m.pid)}<br><b>Failovers:</b> ${esc(m.failovers||'0')}<br><b>Duração:</b> ${duration(m.started,m.ended)}</div>`;
   $('#progress').innerHTML=bar('Fases',pc.done,pc.total)+bar('Tasks',tc.done,tc.total)+`<p class="muted">Teste: ${esc(m.test_cmd)}</p>`;
   const current=phases.find(p=>p.number===m.phase_cur)||{};
-  $('#current').innerHTML=`<dt>Fase</dt><dd>${current.number?`${current.number} · ${esc(current.title)}`:'—'}</dd><dt>Ciclo</dt><dd>${esc(m.cycle)}/${esc(m.cycle_max)}</dd><dt>Gate</dt><dd>${esc(m.gate)}</dd><dt>Atividade</dt><dd>${esc(m.activity)}</dd><dt>Último erro</dt><dd class="failed">${esc(m.last_error)}</dd>`;
+  const stepsInfo=`${esc(m.steps||'0')} · ${esc(m.edits||'0')} edições`;
+  $('#current').innerHTML=`<dt>Fase</dt><dd>${current.number?`F${esc(current.number)} · ${esc(current.title)}`:'—'}</dd><dt>Ciclo</dt><dd>${esc(m.cycle)}/${esc(m.cycle_max)}</dd><dt>Gate</dt><dd>${esc(m.gate||'—')}</dd><dt>Passos</dt><dd>${stepsInfo}</dd><dt>Tokens (ciclo)</dt><dd>${esc(formatTokens(m.tokens_cycle))}</dd><dt>Atividade</dt><dd>${esc(m.activity||'—')}</dd><dt>Último erro</dt><dd class="failed">${esc(m.last_error||'—')}</dd>`;
   $('#tasks').innerHTML=phases.flatMap(p=>{const phase=`<tr class="phase ${p.status==='running'?'active':''}"><td>F${esc(p.number)}</td><td>${esc(p.title)}</td><td>${status(p.status)}</td><td>${esc(p.attempt==='0'?'–':p.attempt)}</td><td class="gates">${p.gates.map((g,i)=>`G${i} ${g==='pass'?'✓':g==='fail'?'✗':g==='run'?'⋯':'·'}`).join(' ')}</td></tr>`;const tasks=p.tasks.map(t=>`<tr class="task ${t.status==='running'?'active':''}"><td>T${esc(t.number)}</td><td>↳ ${esc(t.title)}</td><td>${status(t.status)}</td><td>–</td><td>–</td></tr>`);return[phase,...tasks]}).join('');
   $('#updated').textContent=`Atualizado ${new Date(state.updated_at*1000).toLocaleTimeString()}`;
   const canStop = m.status === 'running' || m.status === 'waiting';

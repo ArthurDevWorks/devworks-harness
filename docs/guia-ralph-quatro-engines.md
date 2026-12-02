@@ -161,12 +161,12 @@ scripts/harness.sh resume .spec/features/minha-feature
 
 | Engine | Implementador | Verificador do Gate 3 |
 |---|---|---|
-| Codex | `codex exec --sandbox danger-full-access` | sandbox `read-only` |
+| Codex | `codex exec --sandbox danger-full-access -c 'approval_policy="never"' --json` | sandbox `read-only` com `--output-last-message` |
 | Claude | `claude --dangerously-skip-permissions` | somente `Read,Glob,Grep` |
 | OpenCode | `opencode run --auto --format json` | configuração inline: apenas `read`, `glob`, `grep` |
 | Antigravity | `agy -p ... --mode accept-edits --dangerously-skip-permissions` | `--mode plan --sandbox`, sem a flag perigosa |
 
-OpenCode recebe o prompt pelo `stdin` e publica eventos JSON. Antigravity usa
+Codex e OpenCode recebem o prompt pelo `stdin` e publicam eventos JSONL. Antigravity usa
 `agy` em modo headless com `--output-format stream-json`. Cada sessão possui
 timeout configurável (`RALPH_IMPLEMENTATION_TIMEOUT` e `RALPH_VERIFICATION_TIMEOUT`).
 
@@ -193,10 +193,10 @@ causa real da falha:
 
 | Gate | Verificação |
 |---|---|
-| G0 | **Término mecânico:** A CLI realmente concluiu com sucesso? OpenCode exige `step_finish` e ausência de eventos de erro; Antigravity exige `result.status: SUCCESS`; Codex e Claude validam o código de saída do processo. |
-| G1 | **Mutação de código:** A sessão alterou a árvore Git? É um sinal, não veredito: uma fase já implementada pode não alterar arquivos e ainda assim ser aprovada. |
+| G0 | **Término mecânico:** A CLI realmente concluiu com sucesso? Codex exige `turn.completed` sem `turn.failed`; OpenCode exige `step_finish` e ausência de eventos de erro; Antigravity exige `result.status: SUCCESS`; Claude exige evento `result` sem `is_error=true`. |
+| G1 | **Mutação de código:** A sessão alterou a árvore Git? É um sinal, não veredito: uma fase já implementada pode não alterar arquivos e ainda assim ser aprovada. Se dois ciclos seguidos falharem sem alterar nenhum arquivo, o Ralph faz failover para a próxima rota da fila ou abre o circuito para evitar queima de tokens. |
 | G2 | **Suíte de testes:** O comando de teste do projeto passa quando executado pelo Ralph (fora da sessão do agente)? Detecta automaticamente ambientes comuns (como Laravel Sail, composer test, npm test) ou usa `--test-cmd`. |
-| G3 | **Auditoria independente:** Um verificador separado (em sandbox somente leitura) inspeciona o código e avalia cada tarefa com `TASK <n>: DONE` ou `TASK <n>: INCOMPLETE`. Esse veredito tem precedência sobre o que o implementador declarou. Validações manuais sem automação não devem ter checkbox no PHASES.md. |
+| G3 | **Auditoria independente:** Um verificador separado (em sandbox somente leitura) inspeciona o código e avalia cada tarefa com `TASK <n>: DONE` ou `TASK <n>: INCOMPLETE — <motivo>`. Esse veredito (com o motivo completo) tem precedência sobre o que o implementador declarou e alimenta o ciclo de correção. Validações manuais sem automação não devem ter checkbox no PHASES.md. |
 
 Quando todos os gates estão verdes, a fase é concluída e as alterações acumuladas
 permanecem na árvore. Revise o diff e faça o commit manualmente.
@@ -222,7 +222,7 @@ Ao iniciar com `scripts/ralph.sh` ou `scripts/ralph-web.sh .`, abra
 ./scripts/ralph.sh --engine codex --dashboard .spec/features/minha-feature
 ```
 
-Claude, OpenCode e Antigravity transmitem eventos em stream, permitindo o
+Codex, Claude, OpenCode e Antigravity transmitem eventos em stream, permitindo o
 rastreamento tarefa a tarefa através dos marcadores:
 
 ```text

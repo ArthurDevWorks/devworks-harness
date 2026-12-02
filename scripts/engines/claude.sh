@@ -8,7 +8,10 @@ adapter_usage_pattern() { printf '%s' 'usage limit reached|hit your (session|usa
 adapter_run_engine_once() {
   local prompt_file="$1" log_file="$2" mode="$3" rc=0 quiet=0
   local -a limiter=()
-  if [ "${RALPH_SESSION_TIMEOUT_SECONDS:-0}" -gt 0 ] && command -v timeout >/dev/null 2>&1; then limiter=(timeout "$RALPH_SESSION_TIMEOUT_SECONDS"); fi
+  local timeout_bin=""
+  if [ "${RALPH_SESSION_TIMEOUT_SECONDS:-0}" -gt 0 ] && timeout_bin=$(ralph_timeout_cmd 2>/dev/null || command -v timeout 2>/dev/null); then
+    limiter=("$timeout_bin" "$RALPH_SESSION_TIMEOUT_SECONDS")
+  fi
   if [[ "$mode" == "verify" ]]; then
     "${limiter[@]}" env -u CLAUDECODE claude --dangerously-skip-permissions "${ENGINE_MODEL_ARGS[@]}" \
       -p "$(cat "$prompt_file")" --allowedTools "Read,Glob,Grep" --output-format text \
@@ -24,8 +27,9 @@ adapter_run_engine_once() {
 
 adapter_gate0_validate() {
   local log_file="$1" result_line
-  result_line=$(grep -F '"type":"result"' "$log_file" | tail -n 1)
-  [ -z "$result_line" ] && result_line=$(grep -F '"type": "result"' "$log_file" | tail -n 1)
+  if [ ! -s "$log_file" ]; then GATE_CAUSE="O engine terminou sem emitir nenhuma saida."; return 1; fi
+  result_line=$(grep -F '"type":"result"' "$log_file" | tail -n 1 || true)
+  [ -z "$result_line" ] && result_line=$(grep -F '"type": "result"' "$log_file" | tail -n 1 || true)
   if [ -z "$result_line" ]; then GATE_CAUSE="O engine terminou sem emitir um resultado."; return 1; fi
   if grep -qE '"is_error"[[:space:]]*:[[:space:]]*true' <<< "$result_line"; then GATE_CAUSE="O engine reportou is_error=true no resultado."; return 1; fi
   return 0
