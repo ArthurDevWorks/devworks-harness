@@ -50,9 +50,9 @@
 #   O estado do run e SEMPRE publicado em .phases/state/ (run.tsv + live.tsv),
 #   com ou sem --dashboard. Para acompanhar de outro terminal:
 #       ./ralph-watch.sh /caminho/do/repo
-#   Claude, OpenCode e Antigravity publicam eventos em stream, o que da
-#   progresso POR TASK em tempo real pelo protocolo RALPH-TASK. No Codex a
-#   granularidade continua por fase.
+#   Codex, Claude, OpenCode e Antigravity publicam eventos em stream, o que da
+#   progresso POR TASK, passos, edicoes e tokens em tempo real pelo protocolo
+#   RALPH-TASK.
 #
 # Input (primeiro argumento posicional). Pode ser:
 #   - um PHASES.md, para executar somente o documento informado;
@@ -349,6 +349,43 @@ format_duration() {
   fi
 }
 
+# Resolve o binario de timeout disponivel (GNU timeout no Linux ou gtimeout no macOS).
+ralph_timeout_cmd() {
+  if command -v timeout >/dev/null 2>&1; then
+    printf '%s' 'timeout'
+    return 0
+  fi
+  if command -v gtimeout >/dev/null 2>&1; then
+    printf '%s' 'gtimeout'
+    return 0
+  fi
+  return 1
+}
+
+# Calcula SHA-256 de arquivos ou stdin de forma portavel entre Linux e macOS.
+ralph_sha256() {
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum "$@"
+  else
+    shasum -a 256 "$@"
+  fi
+}
+
+# Formata um timestamp Unix de forma compativel com GNU date (Linux) e BSD date (macOS).
+ralph_format_epoch() {
+  local epoch="$1" fmt="$2"
+  date -d "@$epoch" "+$fmt" 2>/dev/null || date -r "$epoch" "+$fmt" 2>/dev/null || printf '%s' "$epoch"
+}
+
+# Condensa uma mensagem de falha em linha unica para META[last_error], preservando detalhes da task.
+format_last_error() {
+  local raw="$1" flat
+  flat=$(printf '%s' "$raw" | tr '\r\n\t' '   ' | tr -s ' ')
+  flat="${flat#"${flat%%[![:space:]]*}"}"
+  flat="${flat%"${flat##*[![:space:]]}"}"
+  printf '%s' "${flat:0:220}"
+}
+
 # ---------------------------------------------------------------------------
 # Preflight
 # ---------------------------------------------------------------------------
@@ -534,8 +571,8 @@ resolve_input_file() {
         local abs_file rel_file
         abs_file="$(cd "$(dirname "$file")" && pwd -P)/$(basename "$file")"
         rel_file="${abs_file#"$repo_root"/}"
-        sha256sum "$rel_file" 2>/dev/null || sha256sum "$file"
-      done; } | sha256sum | cut -c1-12)
+        ralph_sha256 "$rel_file" 2>/dev/null || ralph_sha256 "$file"
+      done; } | ralph_sha256 | cut -c1-12)
       slug="$(basename "$feature_dir")"
       aggregate_file="$PHASES_ROOT/inputs/${slug}-${input_hash}.md"
       aggregate_tmp="$aggregate_file.$$"
@@ -870,7 +907,7 @@ prepare_run_layout() {
   RALPH_LOG="$LOG_DIR/ralph.log"
 
   local input_hash
-  input_hash=$(sha256sum "$INPUT_FILE" | cut -c1-12)
+  input_hash=$(ralph_sha256 "$INPUT_FILE" | cut -c1-12)
   PROGRESS_FILE="$PROGRESS_DIR/$(basename "$INPUT_FILE")-$input_hash.progress"
   mkdir -p "$PHASES_DIR" "$LOG_DIR" "$PROMPT_DIR" "$STATE_DIR"
 
@@ -920,7 +957,7 @@ split_phases() {
   log "Quebrando $INPUT_FILE em fases..."
 
   local new_stamp progress_backup=""
-  new_stamp="$(basename "$INPUT_FILE")@sha256:$(sha256sum "$INPUT_FILE" | cut -c1-12)"
+  new_stamp="$(basename "$INPUT_FILE")@sha256:$(ralph_sha256 "$INPUT_FILE" | cut -c1-12)"
 
   if [ -f "$PROGRESS_FILE" ]; then
     progress_backup=$(cat "$PROGRESS_FILE")
@@ -1115,6 +1152,10 @@ state_init() {
     [phase_cur]=""
     [cycle]=""
     [gate]=""
+    [steps]="0"
+    [edits]="0"
+    [tokens_cycle]=""
+    [tokens_total]="0"
     [activity]=""
     [last_error]=""
     [note]=""
@@ -1170,6 +1211,9 @@ state_phase_begin() {
   META[phase_cur]="$num"
   META[cycle]="$cycle"
   META[gate]=""
+  META[steps]="0"
+  META[edits]="0"
+  META[tokens_cycle]=""
   META[activity]="iniciando a sessao do engine"
   local i
   for ((i = 1; i <= ${TK_COUNT[$num]:-0}; i++)); do
@@ -1191,17 +1235,33 @@ state_phase_end() {
   state_flush
 }
 
-# Absorve o que o watcher do stream viu, para que o estado sobreviva ao fim da
-# sessao (o live.tsv e zerado a cada nova sessao).
+# Absorve o que o watcher do stream viu (tasks, passos, edicoes e tokens),
+# e limpa live.tsv para nao mascarar a atividade dos gates seguintes.
 state_absorb_live() {
-  local num="$1" kind a b
+  local num="$1" kind a b c d
   [ -f "$LIVE_STATE" ] || return 0
-  while IFS=$'\t' read -r kind a b; do
-    [ "$kind" = "LIVE" ] || continue
-    [ -n "${TK_STATUS[$num:$a]+x}" ] || continue
-    [ "${TK_STATUS[$num:$a]}" = "done" ] && continue
-    TK_STATUS[$num:$a]="$b"
+  while IFS=$'\t' read -r kind a b c d; do
+    case "$kind" in
+      LIVE)
+        [ -n "${TK_STATUS[$num:$a]+x}" ] || continue
+        [ "${TK_STATUS[$num:$a]}" = "done" ] && continue
+        TK_STATUS[$num:$a]="$b"
+        ;;
+      STEPS)
+        [[ "$a" =~ ^[0-9]+$ ]] && META[steps]="$a"
+        ;;
+      EDITS)
+        [[ "$a" =~ ^[0-9]+$ ]] && META[edits]="$a"
+        ;;
+      TOKENS)
+        if [[ "$a" =~ ^[0-9]+$ ]] && [ "$a" -gt 0 ]; then
+          META[tokens_cycle]="$a"
+          META[tokens_total]=$(( ${META[tokens_total]:-0} + a ))
+        fi
+        ;;
+    esac
   done < "$LIVE_STATE"
+  : > "$LIVE_STATE"
   state_flush
 }
 
@@ -1209,58 +1269,86 @@ state_absorb_live() {
 # apenas repeticoes identicas por task; ausencia, task fora da faixa e conflito
 # continuam sendo falhas para nao mascarar um veredito ambiguo.
 declare -A VERIFY_VERDICTS=()
+declare -A VERIFY_DETAILS=()
 VERIFY_VERDICTS_LOG=""
 VERIFY_VERDICTS_EXPECTED=""
 VERIFY_VERDICTS_READY=0
+VERIFY_VERDICTS_SEEN=0
 VERIFY_VERDICTS_REASON=""
 GATE_OPERATIONAL=0
 
 parse_verify_verdicts() {
-  local verify_log="$1" expected="$2" line raw_num num verdict i seen=0
+  local verify_log="$1" expected="$2" line clean_line raw_num num verdict detail i seen=0
+  local source_file="$verify_log"
+  local task_pat='^TASK[[:space:]]+([0-9]+)[[:space:]]*:[[:space:]]*(DONE|INCOMPLETE|BLOCKED)([[:space:]]*.*)?$'
+  local bullet_pat='^([-*•]|[0-9]+\.)[[:space:]]+(.*)$'
 
   VERIFY_VERDICTS=()
+  VERIFY_DETAILS=()
   VERIFY_VERDICTS_LOG="$verify_log"
   VERIFY_VERDICTS_EXPECTED="$expected"
   VERIFY_VERDICTS_READY=0
+  VERIFY_VERDICTS_SEEN=0
   VERIFY_VERDICTS_REASON=""
 
-  [ -f "$verify_log" ] || {
+  if [ -s "${verify_log}.last" ]; then
+    source_file="${verify_log}.last"
+  fi
+
+  [ -f "$source_file" ] || {
     VERIFY_VERDICTS_REASON="o log do verificador nao existe"
     return 1
   }
 
-  # Extrai os vereditos das ultimas 150 linhas do log (onde o assistente emite
-  # sua resposta final conclusiva). Isso isola os vereditos finais de eventuais
-  # saidas de comandos shell intermediarios (ex: grep em logs ou planos passados)
-  # que possam ter impresso linhas "TASK <n>:" no corpo da sessao.
+  # Extrai os vereditos das ultimas 150 linhas do log (ou do arquivo .last
+  # quando emitido pelo adapter). Isso isola os vereditos finais de eventuais
+  # saidas de comandos shell intermediarios que imprimam linhas "TASK <n>:".
   local tail_source
-  if [ "$(wc -l < "$verify_log")" -gt 150 ]; then
-    tail_source=$(tail -n 150 "$verify_log")
+  if [ "$(wc -l < "$source_file")" -gt 150 ]; then
+    tail_source=$(tail -n 150 "$source_file")
   else
-    tail_source=$(cat "$verify_log")
+    tail_source=$(cat "$source_file")
   fi
 
   while IFS= read -r line; do
-    line="${line#"${line%%[![:space:]]*}"}"
-    [[ "$line" =~ ^TASK[[:space:]]+([0-9]+):[[:space:]]+(DONE|INCOMPLETE|BLOCKED) ]] || continue
+    clean_line="${line#"${line%%[![:space:]]*}"}"
+    clean_line="${clean_line%$'\r'}"
+    if [[ "$clean_line" =~ $bullet_pat ]]; then
+      clean_line="${BASH_REMATCH[2]}"
+    fi
+    clean_line="${clean_line//\`/}"
+    clean_line="${clean_line//\*\*/}"
+
+    [[ "$clean_line" =~ $task_pat ]] || continue
 
     raw_num="${BASH_REMATCH[1]}"
     verdict="${BASH_REMATCH[2]}"
+    detail="${BASH_REMATCH[3]:-}"
+    detail="${detail%"${detail##*[![:space:]]}"}"
     num=$((10#$raw_num))
     seen=1
 
     if [ "$num" -lt 1 ] || [ "$num" -gt "$expected" ]; then
+      VERIFY_VERDICTS_SEEN="$seen"
       VERIFY_VERDICTS_REASON="o verificador emitiu a task $raw_num, mas a fase possui tasks de 1 a $expected"
       return 1
     fi
 
     if [ -n "${VERIFY_VERDICTS[$num]+x}" ] && [ "${VERIFY_VERDICTS[$num]}" != "$verdict" ]; then
+      VERIFY_VERDICTS_SEEN="$seen"
       VERIFY_VERDICTS_REASON="a task $num recebeu vereditos conflitantes (${VERIFY_VERDICTS[$num]} e $verdict)"
       return 1
     fi
 
     VERIFY_VERDICTS[$num]="$verdict"
+    if [ "$verdict" != "DONE" ] && [ -n "$detail" ]; then
+      if [ -z "${VERIFY_DETAILS[$num]:-}" ] || [ "${#detail}" -gt "${#VERIFY_DETAILS[$num]}" ]; then
+        VERIFY_DETAILS[$num]="$detail"
+      fi
+    fi
   done <<< "$tail_source"
+
+  VERIFY_VERDICTS_SEEN="$seen"
 
   if [ "$seen" -eq 0 ]; then
     VERIFY_VERDICTS_REASON="o verificador nao emitiu nenhuma linha 'TASK <n>: DONE|INCOMPLETE|BLOCKED'"
@@ -1279,9 +1367,12 @@ parse_verify_verdicts() {
 }
 
 normalized_verify_verdicts() {
-  local expected="$1" i
+  local expected="$1" i verdict detail
   for ((i = 1; i <= expected; i++)); do
-    printf 'TASK %s: %s\n' "$i" "${VERIFY_VERDICTS[$i]}"
+    verdict="${VERIFY_VERDICTS[$i]}"
+    detail=""
+    [ "$verdict" != "DONE" ] && detail="${VERIFY_DETAILS[$i]:-}"
+    printf 'TASK %s: %s%s\n' "$i" "$verdict" "$detail"
   done
 }
 
@@ -1308,14 +1399,11 @@ state_tasks_from_verify() {
 }
 
 # ---------------------------------------------------------------------------
-# Watcher do stream (engine claude) — progresso por task em tempo real
+# Watcher do stream (Codex, Claude, OpenCode e Antigravity) — progresso ao vivo
 # ---------------------------------------------------------------------------
 #
-# Le o JSONL de `claude --output-format stream-json` e traduz para live.tsv.
-# A lista de tarefas do agente e a fonte: o prompt manda criar UMA tarefa por
-# item `- [ ]` da fase, na mesma ordem, e marcar antes/depois de cada uma.
-# Suporta os dois nomes ja vistos no CLI: TaskCreate/TaskUpdate (2.x) e
-# TodoWrite (versoes anteriores).
+# Le o JSONL emitido pelo engine em execucao e traduz para live.tsv: progresso
+# por task, atividade corrente, passos, edicoes e tokens consumidos no ciclo.
 #
 # Roda no fim de um pipe, logo em subprocesso: so escreve arquivo, nunca
 # variavel do pai. Sempre retorna 0 — o veredito do engine e do gate 0.
@@ -1325,6 +1413,17 @@ json_str() {
   [[ "$line" == *"\"$key\":\""* ]] || return 1
   v="${line#*"\"$key\":\""}"
   printf '%s' "${v%%\"*}"
+}
+
+# Extrai o primeiro numero inteiro associado a uma chave JSON na linha.
+json_num() {
+  local line="$1" key="$2"
+  local pat="\"${key}\"[[:space:]]*:[[:space:]]*([0-9]+)"
+  if [[ "$line" =~ $pat ]]; then
+    printf '%s' "${BASH_REMATCH[1]}"
+    return 0
+  fi
+  return 1
 }
 
 # As CLIs nao usam o mesmo nome para o caminho escrito. Este leitor deliberadamente
@@ -1367,11 +1466,12 @@ agent_status_to_ralph() {
 # com tudo "pendente" durante uma fase inteira que esta claramente andando.
 stream_watch() {
   local live="$1" phase_num="$2" quiet="$3" phase_file="${4:-}"
-  local -A st=() idx_of=()
+  local -A st=() idx_of=() codex_seen_items=()
   local -a pending_create=() task_titles=()
   local -a decl_task=() decl_lvl=() decl_path=()
-  local next=0 activity="" line tool val tid status idx
+  local next=0 activity="" line tool val tid status idx item_id
   local agent_list_used=0 inferred_max=0 marker_used=0
+  local steps=0 edits=0 tokens_in=0 tokens_out=0 tokens_cached=0 tokens_total=0
 
   # Titulos das tasks, para casar caminho de arquivo -> task.
   if [ -n "$phase_file" ]; then
@@ -1444,11 +1544,26 @@ stream_watch() {
     return 0
   }
 
+  # Evita contagem dupla quando o Codex emite item.started e item.completed para o mesmo id.
+  sw_count_codex_step() {
+    local cid="$1"
+    if [ -n "$cid" ]; then
+      [ -n "${codex_seen_items[$cid]:-}" ] && return 0
+      codex_seen_items["$cid"]=1
+    fi
+    steps=$((steps + 1))
+  }
+
   sw_flush() {
     local tmp="$live.$$" k
     {
       printf 'PHASE\t%s\n' "$phase_num"
       printf 'ACTIVITY\t%s\n' "$activity"
+      printf 'STEPS\t%s\n' "$steps"
+      printf 'EDITS\t%s\n' "$edits"
+      if [ "$tokens_total" -gt 0 ]; then
+        printf 'TOKENS\t%s\t%s\t%s\t%s\n' "$tokens_total" "$tokens_in" "$tokens_out" "$tokens_cached"
+      fi
       for k in "${!st[@]}"; do printf 'LIVE\t%s\t%s\n' "$k" "${st[$k]}"; done
     } > "$tmp" 2>/dev/null && mv -f "$tmp" "$live" 2>/dev/null || rm -f "$tmp" 2>/dev/null
   }
@@ -1502,8 +1617,9 @@ stream_watch() {
   sw_flush
 
   while IFS= read -r line; do
-    # marcadores podem vir em qualquer bloco de texto do assistente
+    # marcadores podem vir em qualquer bloco de texto do assistente (nunca em saida de shell/tool_result)
     case "$line" in
+      *'"type":"command_execution"'*|*'"type": "command_execution"'*|*'"type":"tool_result"'*) ;;
       *RALPH-TASK*) sw_markers "$line" ;;
     esac
     [ "$marker_used" -eq 1 ] && agent_list_used=1   # a reserva por arquivo cala
@@ -1556,14 +1672,76 @@ stream_watch() {
         activity="atualizou a lista de tarefas"
         sw_flush
         ;;
+      # --- eventos Codex (`codex exec --json`) ------------------------------
+      *'"type":"turn.completed"'*|*'"type": "turn.completed"'*)
+        local c_in=0 c_out=0 c_cached=0
+        c_in=$(json_num "$line" input_tokens 2>/dev/null || printf '0')
+        c_out=$(json_num "$line" output_tokens 2>/dev/null || printf '0')
+        c_cached=$(json_num "$line" cached_input_tokens 2>/dev/null || printf '0')
+        tokens_in=$((tokens_in + c_in))
+        tokens_out=$((tokens_out + c_out))
+        tokens_cached=$((tokens_cached + c_cached))
+        tokens_total=$((tokens_in + tokens_out))
+        sw_flush
+        ;;
+      *'"type":"turn.failed"'*|*'"type": "turn.failed"'*)
+        val=$(json_text "$line" message 2>/dev/null) || val="falha no turno"
+        activity="codex erro: ${val:0:60}"
+        sw_flush
+        ;;
+      *'"type":"item.started"'*|*'"type":"item.updated"'*|*'"type":"item.completed"'*|*'"type": "item.started"'*|*'"type": "item.updated"'*|*'"type": "item.completed"'*)
+        item_id=$(json_str "$line" id 2>/dev/null) || item_id=""
+        case "$line" in
+          *'"type":"file_change"'*|*'"type": "file_change"'*)
+            sw_count_codex_step "$item_id"
+            local rest_fc="${line//\"path\": \"/\"path\":\"}" fc_path="" fc_hit=0
+            while [[ "$rest_fc" == *'"path":"'* ]]; do
+              rest_fc="${rest_fc#*'"path":"'}"
+              fc_path="${rest_fc%%\"*}"
+              if [ -n "$fc_path" ]; then
+                fc_hit=1
+                edits=$((edits + 1))
+                activity="codex: edit $(basename -- "$fc_path")"
+                sw_infer_from_file "$fc_path"
+              fi
+            done
+            [ "$fc_hit" -eq 0 ] && activity="codex: alterou arquivo"
+            sw_flush
+            ;;
+          *'"type":"command_execution"'*|*'"type": "command_execution"'*)
+            sw_count_codex_step "$item_id"
+            val=$(json_text "$line" command 2>/dev/null) || val=""
+            activity="codex: ${val:0:60}"
+            sw_flush
+            ;;
+          *'"type":"mcp_tool_call"'*|*'"type": "mcp_tool_call"'*)
+            sw_count_codex_step "$item_id"
+            tool=$(json_str "$line" tool 2>/dev/null) || tool="mcp"
+            activity="codex: mcp $tool"
+            sw_flush
+            ;;
+          *'"type":"web_search"'*|*'"type": "web_search"'*)
+            sw_count_codex_step "$item_id"
+            val=$(json_text "$line" query 2>/dev/null) || val=""
+            activity="codex: search ${val:0:50}"
+            sw_flush
+            ;;
+          *'"type":"todo_list"'*|*'"type": "todo_list"'*)
+            activity="codex: atualizou plano"
+            sw_flush
+            ;;
+        esac
+        ;;
       # --- eventos OpenCode -------------------------------------------------
       # `opencode run --format json` publica `tool_use` com o nome em
       # part.tool. Os marcadores RALPH-TASK, tratados acima, continuam sendo a
       # fonte primaria do progresso; aqui so deixamos a atividade observavel.
       *'"type":"tool_use"'*'"part"'*)
+        steps=$((steps + 1))
         tool=$(json_str "$line" tool) || tool=""
         case "$tool" in
           edit|write|patch|apply_patch)
+            edits=$((edits + 1))
             val=$(json_path "$line") || val=""
             activity="opencode: $tool $(basename -- "${val:-?}")"
             [ -n "$val" ] && sw_infer_from_file "$val"
@@ -1572,14 +1750,27 @@ stream_watch() {
         esac
         sw_flush
         ;;
+      *'"type":"step_finish"'*|*'"type": "step_finish"'*)
+        local oc_in=0 oc_out=0
+        oc_in=$(json_num "$line" input 2>/dev/null || printf '0')
+        oc_out=$(json_num "$line" output 2>/dev/null || printf '0')
+        if [ $((oc_in + oc_out)) -gt 0 ]; then
+          tokens_in=$((tokens_in + oc_in))
+          tokens_out=$((tokens_out + oc_out))
+          tokens_total=$((tokens_in + tokens_out))
+          sw_flush
+        fi
+        ;;
       # --- eventos Antigravity ---------------------------------------------
       # agy stream-json usa step_update.step_type=tool e tool_name. O formato
       # e distinto do Claude, mas os marcadores textuais passam pelo mesmo
       # caminho acima.
       *'"step_type":"tool"'*|*'"step_type": "tool"'*)
+        steps=$((steps + 1))
         tool=$(json_str "$line" tool_name) || tool=""
         case "$tool" in
           write_to_file|replace_file_content|multi_replace_file_content|apply_patch)
+            edits=$((edits + 1))
             val=$(json_path "$line") || val=""
             activity="antigravity: $tool $(basename -- "${val:-?}")"
             [ -n "$val" ] && sw_infer_from_file "$val"
@@ -1588,8 +1779,36 @@ stream_watch() {
         esac
         sw_flush
         ;;
+      *'"event":"result"'*|*'"event": "result"'*)
+        local agy_in=0 agy_out=0 agy_tot=0
+        agy_in=$(json_num "$line" input_tokens 2>/dev/null || printf '0')
+        agy_out=$(json_num "$line" output_tokens 2>/dev/null || printf '0')
+        agy_tot=$(json_num "$line" total_tokens 2>/dev/null || printf '0')
+        if [ "$agy_tot" -gt 0 ] || [ $((agy_in + agy_out)) -gt 0 ]; then
+          tokens_in="$agy_in"
+          tokens_out="$agy_out"
+          tokens_total=$(( agy_tot > 0 ? agy_tot : agy_in + agy_out ))
+          sw_flush
+        fi
+        ;;
+      # --- resultado final Claude (tokens acumulados do ciclo) --------------
+      *'"type":"result"'*|*'"type": "result"'*)
+        local cl_in=0 cl_out=0 cl_cr=0 cl_cc=0
+        cl_in=$(json_num "$line" input_tokens 2>/dev/null || printf '0')
+        cl_out=$(json_num "$line" output_tokens 2>/dev/null || printf '0')
+        cl_cr=$(json_num "$line" cache_read_input_tokens 2>/dev/null || printf '0')
+        cl_cc=$(json_num "$line" cache_creation_input_tokens 2>/dev/null || printf '0')
+        if [ $((cl_in + cl_out + cl_cr + cl_cc)) -gt 0 ]; then
+          tokens_in=$((cl_in + cl_cr + cl_cc))
+          tokens_out="$cl_out"
+          tokens_cached="$cl_cr"
+          tokens_total=$((tokens_in + tokens_out))
+          sw_flush
+        fi
+        ;;
       # --- atividade corrente (Claude) -------------------------------------
       *'"type":"tool_use"'*)
+        steps=$((steps + 1))
         tool=$(json_str "$line" name) || tool=""
         case "$tool" in
           Bash)
@@ -1597,6 +1816,7 @@ stream_watch() {
             activity="bash: ${val:0:60}"
             ;;
           Edit|Write|NotebookEdit)
+            edits=$((edits + 1))
             val=$(json_str "$line" file_path) || val=""
             activity="$tool: $(basename -- "${val:-?}")"
             [ -n "$val" ] && sw_infer_from_file "$val"
@@ -1680,17 +1900,15 @@ PREAMBLE
 }
 
 # O painel acompanha a fase task a task lendo as transicoes da lista de tarefas
-# do agente no stream. Sem este bloco o ralph so sabe "fase em execucao" e o
-# progresso por task fica parado ate o gate 3.
-# Codex nao expoe stream equivalente. Claude, OpenCode e Antigravity preservam
-# os marcadores como texto dentro dos respectivos eventos JSON.
+# do agente no stream. Todos os quatro engines (Codex, Claude, OpenCode e
+# Antigravity) preservam os marcadores como texto nos respectivos eventos JSON.
 task_protocol_block() {
   local stream_capable=false r eng
   for r in "${IMPLEMENTATION_ROUTES[@]+"${IMPLEMENTATION_ROUTES[@]}"}"; do
     eng=$(route_engine "$r")
-    case "$eng" in claude|opencode|antigravity) stream_capable=true; break ;; esac
+    case "$eng" in codex|claude|opencode|antigravity) stream_capable=true; break ;; esac
   done
-  case "$ENGINE" in claude|opencode|antigravity) stream_capable=true ;; esac
+  case "$ENGINE" in codex|claude|opencode|antigravity) stream_capable=true ;; esac
   $stream_capable || return 0
   cat <<'PROTO'
 
@@ -1921,7 +2139,7 @@ wait_for_reset() {
     if [ "$wait_secs" -lt "$LIMIT_BUFFER" ]; then
       wait_secs=$LIMIT_BUFFER
     fi
-    warn "Limite de uso atingido. Reset previsto para $(date -d "@$epoch" '+%d/%m %H:%M:%S')."
+    warn "Limite de uso atingido. Reset previsto para $(ralph_format_epoch "$epoch" '%d/%m %H:%M:%S')."
   else
     wait_secs=$LIMIT_WAIT_DEFAULT
     warn "Limite de uso atingido. Sem horario de reset no output; aguardando fallback."
@@ -1945,9 +2163,25 @@ wait_for_reset() {
   success "Reset provavelmente concluido. Retomando execucao."
 }
 
+# Detecta erro especifico de modelo indisponivel/invalido nas ultimas linhas do log.
+detect_model_error() {
+  local log_file="$1" tail_txt
+  tail_txt=$(tail -n 30 "$log_file" 2>/dev/null || true)
+  grep -qiE 'model_not_found|unknown model|invalid model|unsupported model|model is not supported|model[^.\n]*does not exist|model[^.\n]*not found|not authorized for model|access to model' <<< "$tail_txt"
+}
+
+# Detecta erro operacional irrecuperavel (autenticacao, flag ou config invalida) para abortar sem queimar ciclos.
+detect_fatal_operational_error() {
+  local log_file="$1" tail_txt
+  tail_txt=$(tail -n 30 "$log_file" 2>/dev/null || true)
+  grep -qiE '401 unauthorized|invalid_api_key|not logged in|please log in|authentication failed|missing bearer|approval_policy[^.\n]*no longer supported|failed to load codex config|unexpected argument|unknown option|unrecognized option' <<< "$tail_txt"
+}
+
 # ---------------------------------------------------------------------------
 # Engine
 # ---------------------------------------------------------------------------
+
+ACTIVE_ROUTE=""
 
 apply_active_route() {
   local route="$1" target_engine
@@ -1963,9 +2197,10 @@ apply_active_route() {
 }
 
 # run_engine <prompt_file> <log_file> <mode: impl|verify>
-# Loop de resiliencia a limite de uso: nao consome ciclo de correcao.
+# Loop de resiliencia a limite de uso e modelo indisponivel: nao consome ciclo de correcao.
 run_engine() {
   local prompt_file="$1" log_file="$2" mode="$3"
+  local prev_engine="$ENGINE" prev_model="$ACTIVE_MODEL"
 
   export RALPH_PHASE_MAX_ATTEMPTS="$MAX_CYCLES"
   if [ "$mode" = "verify" ]; then
@@ -1983,16 +2218,18 @@ run_engine() {
 
   local active_route
   active_route=$(next_available_route "$mode") || active_route="$ENGINE:"
+  ACTIVE_ROUTE="$active_route"
   apply_active_route "$active_route"
 
   while true; do
-    local rc=0
+    local rc=0 mode_prefix=""
+    [ "$mode" = "verify" ] && mode_prefix="verificando · "
     META[engine]="$ENGINE"
     META[model]="${ACTIVE_MODEL:-—}"
     if [ -n "$ACTIVE_MODEL" ]; then
-      state_meta activity "engine $ENGINE · modelo $ACTIVE_MODEL"
+      state_meta activity "${mode_prefix}engine $ENGINE · modelo $ACTIVE_MODEL"
     else
-      state_meta activity "engine $ENGINE · modelo padrão"
+      state_meta activity "${mode_prefix}engine $ENGINE · modelo padrão"
     fi
     adapter_run_engine_once "$prompt_file" "$log_file" "$mode" || rc=$?
 
@@ -2005,6 +2242,7 @@ run_engine() {
         MODEL_FAILOVERS=$((MODEL_FAILOVERS + 1))
         META[failovers]="$MODEL_FAILOVERS"
         active_route="$next_route"
+        ACTIVE_ROUTE="$active_route"
         apply_active_route "$active_route"
         warn "Limite de uso atingido em $previous_route. Continuando a mesma fase com $active_route."
         state_meta activity "failover: $previous_route → $active_route"
@@ -2013,8 +2251,48 @@ run_engine() {
       wait_for_reset "$reset_epoch"
       DISABLED_ROUTES=()
       active_route=$(next_available_route "$mode") || active_route="$ENGINE:"
+      ACTIVE_ROUTE="$active_route"
       apply_active_route "$active_route"
       continue
+    fi
+
+    local failed_run=0 saved_cause="$GATE_CAUSE"
+    if [ "$rc" -ne 0 ]; then
+      failed_run=1
+    elif [ "$mode" = "impl" ] && ! adapter_gate0_validate "$log_file"; then
+      failed_run=1
+    elif [ "$mode" = "verify" ] && [ ! -s "$log_file" ] && [ ! -s "${log_file}.last" ]; then
+      failed_run=1
+    fi
+    GATE_CAUSE="$saved_cause"
+
+    if [ "$failed_run" -eq 1 ] && detect_model_error "$log_file"; then
+      DISABLED_ROUTES[$active_route]=1
+      local previous_route="$active_route" next_route=""
+      next_route=$(next_available_route "$mode") || next_route=""
+      if [ -n "$next_route" ] && [ "$next_route" != "$previous_route" ]; then
+        MODEL_FAILOVERS=$((MODEL_FAILOVERS + 1))
+        META[failovers]="$MODEL_FAILOVERS"
+        active_route="$next_route"
+        ACTIVE_ROUTE="$active_route"
+        apply_active_route "$active_route"
+        warn "Modelo indisponivel em $previous_route. Continuando a mesma fase com $active_route."
+        state_meta activity "failover: $previous_route → $active_route"
+        continue
+      fi
+      GATE_OPERATIONAL=1
+      GATE_CAUSE="Modelo indisponivel ou invalido em $active_route e sem rota alternativa disponivel. Ultimas linhas:"$'\n'"$(tail -n 40 "$log_file")"
+      rc=1
+    fi
+
+    if [ "$mode" = "verify" ] && [ "$ENGINE" != "$prev_engine" ]; then
+      ENGINE="$prev_engine"
+      ACTIVE_MODEL="$prev_model"
+      load_engine_adapter
+      export RALPH_ENGINE="$ENGINE"
+      META[engine]="$ENGINE"
+      META[model]="${ACTIVE_MODEL:-—}"
+      state_flush
     fi
 
     return "$rc"
@@ -2048,11 +2326,13 @@ gate0_engine_finished() {
 # `.phases` fica fora do calculo sem alterar .gitignore ou .git/info/exclude.
 # Sem mutar o index.
 tree_signature() {
+  local -a sha_cmd=(sha256sum)
+  command -v sha256sum >/dev/null 2>&1 || sha_cmd=(shasum -a 256)
   {
     git status --porcelain --untracked-files=all -- . ':(exclude).phases'
     git diff HEAD -- . ':(exclude).phases'
-    git ls-files --others --exclude-standard -z -- . ':(exclude).phases' | xargs -0 -r sha256sum 2> /dev/null
-  } 2> /dev/null | sha256sum | cut -c1-16
+    git ls-files --others --exclude-standard -z -- . ':(exclude).phases' | xargs -0 -r "${sha_cmd[@]}" 2> /dev/null
+  } 2> /dev/null | ralph_sha256 | cut -c1-16
 }
 
 # Gate 1 — esta sessao escreveu codigo?
@@ -2101,9 +2381,11 @@ gate2_tests_pass() {
 #   - gate 2 desabilitado (sem suite, o verificador e o unico gate)
 # GATE3_RAN diz ao caminho "ja implementada" quais gates de fato validaram HEAD.
 GATE3_RAN=0
+GATE3_INCOMPLETE=0
 
 gate3_independent_verify() {
   GATE_OPERATIONAL=0
+  GATE3_INCOMPLETE=0
   local phase_file="$1" cycle="$2" session_wrote="$3"
   local verify_log="$LOG_DIR/${phase_file%.md}.verify-${cycle}.log"
 
@@ -2148,14 +2430,43 @@ gate3_independent_verify() {
   local verify_rc=0
   run_engine "$prompt_file" "$verify_log" verify || verify_rc=$?
   if [ "$verify_rc" -ne 0 ]; then
-    GATE_CAUSE="O verificador terminou com codigo $verify_rc; nao ha evidência para corrigir codigo. Ultimas linhas:"$'\n'"$(tail -n 40 "$verify_log")"
+    [ -n "$GATE_CAUSE" ] || GATE_CAUSE="O verificador terminou com codigo $verify_rc; nao ha evidência para corrigir codigo. Ultimas linhas:"$'\n'"$(tail -n 40 "$verify_log")"
+    GATE_OPERATIONAL=1
+    return 1
+  fi
+
+  if [ ! -s "$verify_log" ] && [ ! -s "${verify_log}.last" ]; then
+    GATE_CAUSE="O verificador independente terminou sem emitir nenhuma saida; nao ha evidencia para corrigir codigo."
     GATE_OPERATIONAL=1
     return 1
   fi
 
   if ! parse_verify_verdicts "$verify_log" "$expected"; then
-    GATE_CAUSE="O verificador independente publicou vereditos invalidos: $VERIFY_VERDICTS_REASON. Ultimas linhas do verificador:"$'\n'"$(tail -n 40 "$verify_log")"
-    return 1
+    # Se o verificador respondeu sem nenhuma linha TASK <n>:, repete apenas a
+    # verificacao read-only uma vez em vez de abrir ciclo de reimplementacao.
+    if [ "$VERIFY_VERDICTS_SEEN" -eq 0 ]; then
+      warn "Gate 3 — verificador nao emitiu linhas TASK <n>:; repetindo apenas a verificacao (read-only)"
+      local retry_prompt="$PROMPT_DIR/${phase_file%.md}.verify-${cycle}-retry.txt"
+      {
+        cat "$prompt_file"
+        printf '\n\nATENCAO CRITICA: sua resposta anterior nao continha nenhuma linha no formato obrigatorio. Emita APENAS as %s linhas exatas:\nTASK 1: DONE|INCOMPLETE — <motivo>\n...\nTASK %s: DONE|INCOMPLETE — <motivo>\n' "$expected" "$expected"
+      } > "$retry_prompt"
+      verify_rc=0
+      run_engine "$retry_prompt" "$verify_log" verify || verify_rc=$?
+      if [ "$verify_rc" -ne 0 ] || { [ ! -s "$verify_log" ] && [ ! -s "${verify_log}.last" ]; }; then
+        GATE_CAUSE="O verificador falhou na tentativa de repeticao (codigo $verify_rc). Ultimas linhas:"$'\n'"$(tail -n 40 "$verify_log")"
+        GATE_OPERATIONAL=1
+        return 1
+      fi
+      if ! parse_verify_verdicts "$verify_log" "$expected"; then
+        GATE_CAUSE="O verificador independente nao emitiu vereditos validos apos repeticao: $VERIFY_VERDICTS_REASON. Ultimas linhas do verificador:"$'\n'"$(tail -n 40 "$verify_log")"
+        [ "$VERIFY_VERDICTS_SEEN" -eq 0 ] && GATE_OPERATIONAL=1
+        return 1
+      fi
+    else
+      GATE_CAUSE="O verificador independente publicou vereditos invalidos: $VERIFY_VERDICTS_REASON. Ultimas linhas do verificador:"$'\n'"$(tail -n 40 "$verify_log")"
+      return 1
+    fi
   fi
 
   local task_lines parsed
@@ -2163,10 +2474,10 @@ gate3_independent_verify() {
   parsed="$expected"
 
   local incomplete
-  incomplete=$(printf '%s\n' "$task_lines" | grep 'INCOMPLETE' || true)
+  incomplete=$(printf '%s\n' "$task_lines" | grep -E '^TASK [0-9]+: INCOMPLETE' || true)
 
   local blocked
-  blocked=$(printf '%s\n' "$task_lines" | grep 'BLOCKED' || true)
+  blocked=$(printf '%s\n' "$task_lines" | grep -E '^TASK [0-9]+: BLOCKED' || true)
   if [ -n "$blocked" ]; then
     GATE_CAUSE="O verificador foi bloqueado e nao existe base para corrigir codigo:"$'\n'"$blocked"
     GATE_OPERATIONAL=1
@@ -2174,6 +2485,7 @@ gate3_independent_verify() {
   fi
 
   if [ -n "$incomplete" ]; then
+    GATE3_INCOMPLETE=1
     GATE_CAUSE="O verificador independente encontrou tasks incompletas:"$'\n'"$incomplete"
     return 1
   fi
@@ -2200,6 +2512,20 @@ run_phase() {
   LIMIT_WAITS=0
   GATE_CAUSE=""
 
+  local last_failed_verify_sig=""
+  local last_failed_verify_cause=""
+  local consecutive_no_write=0
+  local -A phase_stalled_routes=()
+
+  # Restaura rotas desabilitadas apenas por stall local desta fase.
+  restore_stalled_routes() {
+    [ "${#phase_stalled_routes[@]}" -gt 0 ] || return 0
+    local r
+    for r in "${!phase_stalled_routes[@]}"; do
+      unset "DISABLED_ROUTES[$r]"
+    done
+  }
+
   echo ""
   log "[$seq/$total] Phase $phase_num: $phase_title"
 
@@ -2210,7 +2536,7 @@ run_phase() {
 
     state_phase_begin "$phase_num" "$cycle"
 
-    local prompt_file log_file rc=0 sig_before
+    local prompt_file log_file rc=0 sig_before sig_after
     log_file="$LOG_DIR/${phase_file%.md}.cycle-${cycle}.log"
 
     if [ "$cycle" -eq 1 ]; then
@@ -2219,19 +2545,21 @@ run_phase() {
       prompt_file=$(build_fix_prompt "$phase_file" "$cycle" "$LAST_GATE" "$GATE_CAUSE")
     fi
 
+    GATE_OPERATIONAL=0
+    GATE_CAUSE=""
     sig_before=$(tree_signature)
     run_engine "$prompt_file" "$log_file" impl || rc=$?
 
     state_absorb_live "$phase_num"
     state_meta activity "avaliando os gates"
-    GATE_CAUSE=""
 
     # Gate 1 e sinal, nao veredito: uma fase ja implementada faz o engine
     # (corretamente) nao escrever nada. Quem decide sao os gates 2 e 3.
-    # O sinal tambem alimenta o modo auto do gate 3: sessao sem escrita e
-    # exatamente o caso em que a verificacao independente e obrigatoria.
+    # O sinal tambem alimenta o modo auto do gate 3 e evita re-rodar o
+    # verificador sobre uma arvore identica a que acabou de reprovar.
     local no_change_note="" session_wrote=1
-    if ! gate1_session_wrote "$sig_before"; then
+    sig_after=$(tree_signature)
+    if [ "$sig_after" = "$sig_before" ]; then
       session_wrote=0
       no_change_note="A sessao anterior terminou sem alterar nenhum arquivo. "
       warn "Gate 1 — a sessao nao escreveu nada; validando o codigo existente"
@@ -2242,49 +2570,96 @@ run_phase() {
     local verify_log="$LOG_DIR/${phase_file%.md}.verify-${cycle}.log"
     local gate_verdict="green"
 
-    if ! gate0_engine_finished "$log_file" "$rc"; then
+    if [ "$GATE_OPERATIONAL" -eq 1 ]; then
+      state_gate "$phase_num" 0 fail
+      LAST_GATE="gate 0 — erro operacional do engine"
+      [ -n "$GATE_CAUSE" ] || GATE_CAUSE="Erro operacional do engine (codigo $rc). Ultimas linhas do output:"$'\n'"$(tail -n 40 "$log_file")"
+      fail "Gate 0 vermelho (erro operacional)"
+      gate_verdict="red"
+    elif ! gate0_engine_finished "$log_file" "$rc"; then
       state_gate "$phase_num" 0 fail
       LAST_GATE="gate 0 — engine nao concluiu"
+      if detect_fatal_operational_error "$log_file"; then
+        GATE_OPERATIONAL=1
+      fi
       fail "Gate 0 vermelho"
       gate_verdict="red"
     else
       state_gate "$phase_num" 0 pass
-      if [ "$session_wrote" -eq 1 ]; then state_gate "$phase_num" 1 pass
-      else state_gate "$phase_num" 1 skip; fi
+      if [ "$session_wrote" -eq 1 ]; then
+        state_gate "$phase_num" 1 pass
+        consecutive_no_write=0
+      else
+        state_gate "$phase_num" 1 skip
+      fi
 
-      if [ -n "$TEST_CMD" ]; then state_gate "$phase_num" 2 run; else state_gate "$phase_num" 2 skip; fi
-
-      if ! gate2_tests_pass "$LOG_DIR/${phase_file%.md}.test-${cycle}.log"; then
-        state_gate "$phase_num" 2 fail
-        LAST_GATE="gate 2 — suite de testes do projeto"
-        GATE_CAUSE="${no_change_note}${GATE_CAUSE}"
-        fail "Gate 2 vermelho — testes do projeto falharam"
+      if [ "$session_wrote" -eq 0 ] && [ -n "$last_failed_verify_sig" ] && [ "$sig_after" = "$last_failed_verify_sig" ]; then
+        state_gate "$phase_num" 2 skip
+        state_gate "$phase_num" 3 fail
+        LAST_GATE="gate 3 — verificacao independente"
+        GATE_CAUSE="${no_change_note}Codigo inalterado desde a reprovacao anterior no Gate 3 (verificador pulado para evitar queima de tokens):"$'\n'"$last_failed_verify_cause"
+        fail "Gate 3 vermelho — nenhuma alteracao desde a reprovacao anterior (verificador pulado)"
         gate_verdict="red"
       else
-        [ -n "$TEST_CMD" ] && state_gate "$phase_num" 2 pass
-        state_gate "$phase_num" 3 run
-        state_meta activity "verificador independente lendo o codigo"
+        if [ -n "$TEST_CMD" ]; then state_gate "$phase_num" 2 run; else state_gate "$phase_num" 2 skip; fi
 
-        if ! gate3_independent_verify "$phase_file" "$cycle" "$session_wrote"; then
-          state_tasks_from_verify "$phase_num" "$verify_log"
-          state_gate "$phase_num" 3 fail
-          LAST_GATE="gate 3 — verificacao independente"
+        if ! gate2_tests_pass "$LOG_DIR/${phase_file%.md}.test-${cycle}.log"; then
+          state_gate "$phase_num" 2 fail
+          LAST_GATE="gate 2 — suite de testes do projeto"
           GATE_CAUSE="${no_change_note}${GATE_CAUSE}"
-          fail "Gate 3 vermelho — implementacao incompleta"
+          fail "Gate 2 vermelho — testes do projeto falharam"
           gate_verdict="red"
         else
-          state_tasks_from_verify "$phase_num" "$verify_log"
-          if [ "$GATE3_RAN" -eq 1 ]; then state_gate "$phase_num" 3 pass
-          else state_gate "$phase_num" 3 skip; fi
+          [ -n "$TEST_CMD" ] && state_gate "$phase_num" 2 pass
+          state_gate "$phase_num" 3 run
+          state_meta activity "verificador independente lendo o codigo"
+
+          if ! gate3_independent_verify "$phase_file" "$cycle" "$session_wrote"; then
+            state_tasks_from_verify "$phase_num" "$verify_log"
+            state_gate "$phase_num" 3 fail
+            LAST_GATE="gate 3 — verificacao independente"
+            if [ "$GATE3_INCOMPLETE" -eq 1 ]; then
+              last_failed_verify_sig="$sig_after"
+              last_failed_verify_cause="$GATE_CAUSE"
+            fi
+            GATE_CAUSE="${no_change_note}${GATE_CAUSE}"
+            fail "Gate 3 vermelho — implementacao incompleta"
+            gate_verdict="red"
+          else
+            state_tasks_from_verify "$phase_num" "$verify_log"
+            if [ "$GATE3_RAN" -eq 1 ]; then state_gate "$phase_num" 3 pass
+            else state_gate "$phase_num" 3 skip; fi
+          fi
         fi
       fi
     fi
 
     if [ "$gate_verdict" = "red" ]; then
-      state_meta last_error "$(printf '%s' "$GATE_CAUSE" | head -n 1 | cut -c1-70)"
+      if [ "$GATE_OPERATIONAL" -eq 0 ] && [ "$session_wrote" -eq 0 ]; then
+        consecutive_no_write=$((consecutive_no_write + 1))
+        if [ "$consecutive_no_write" -ge 2 ] && [ "$cycle" -lt "$MAX_CYCLES" ]; then
+          if [ -n "$ACTIVE_ROUTE" ] && [ -z "${DISABLED_ROUTES[$ACTIVE_ROUTE]:-}" ]; then
+            DISABLED_ROUTES[$ACTIVE_ROUTE]=1
+            phase_stalled_routes[$ACTIVE_ROUTE]=1
+          fi
+          local alt_route=""
+          alt_route=$(next_available_route impl) || alt_route=""
+          if [ -n "$alt_route" ]; then
+            MODEL_FAILOVERS=$((MODEL_FAILOVERS + 1))
+            META[failovers]="$MODEL_FAILOVERS"
+            consecutive_no_write=0
+            warn "Rota $ACTIVE_ROUTE concluiu 2 ciclos seguidos sem alterar arquivos. Alternando para $alt_route no proximo ciclo."
+          else
+            GATE_OPERATIONAL=1
+            GATE_CAUSE="Circuito aberto: o engine concluiu $consecutive_no_write ciclos seguidos sem alterar nenhum arquivo (abortando antes de queimar o ciclo $((cycle + 1))/$MAX_CYCLES). Ultima causa:"$'\n'"$GATE_CAUSE"
+          fi
+        fi
+      fi
+      state_meta last_error "$(format_last_error "$GATE_CAUSE")"
     else
       local phase_duration=$(($(date +%s) - phase_start))
 
+      restore_stalled_routes
       success "Phase $phase_num: $phase_title — COMPLETA ($(format_duration "$phase_duration"))"
       log "Alteracoes preservadas para revisao e commit manual."
       mark_phase_done "$phase_file"
@@ -2294,6 +2669,7 @@ run_phase() {
 
     if [ "$GATE_OPERATIONAL" -eq 1 ]; then
       local blocked_duration=$(($(date +%s) - phase_start))
+      restore_stalled_routes
       state_phase_end "$phase_num" failed
       fail "Phase $phase_num: $phase_title — BLOQUEADA ($(format_duration "$blocked_duration"))"
       printf '%s\n' "$GATE_CAUSE" | head -n 20 | sed 's/^/    /'
@@ -2304,6 +2680,7 @@ run_phase() {
   done
 
   local phase_duration=$(($(date +%s) - phase_start))
+  restore_stalled_routes
   state_phase_end "$phase_num" failed
   fail "Phase $phase_num: $phase_title — FALHOU apos $MAX_CYCLES ciclos ($(format_duration "$phase_duration"))"
   fail "Ultima causa ($LAST_GATE):"
@@ -2522,8 +2899,8 @@ main() {
   fi
 
   echo ""
-  log "Inicio: $(date -d "@$start_time" '+%d/%m/%Y %H:%M:%S')"
-  log "Fim:    $(date -d "@$end_time" '+%d/%m/%Y %H:%M:%S')"
+  log "Inicio: $(ralph_format_epoch "$start_time" '%d/%m/%Y %H:%M:%S')"
+  log "Fim:    $(ralph_format_epoch "$end_time" '%d/%m/%Y %H:%M:%S')"
   log "Duracao total: $(format_duration "$total_duration")"
   echo ""
 

@@ -192,7 +192,7 @@ Para que uma fase seja marcada como concluída e avance para a próxima, ela pre
                          └──────┴──────┴──────┴──► [ Ciclo de Correção ]
 ```
 
-1. **G0 — Término da CLI:** Confere se o processo concluiu com sucesso real. Para OpenCode, exige `step_finish` e ausência de eventos de erro; para Antigravity, exige `result.status: SUCCESS`; para Codex e Claude, checa o exit code do processo.
+1. **G0 — Término da CLI:** Confere se o processo concluiu com sucesso real. Para Codex, exige `turn.completed` sem `turn.failed`; para OpenCode, exige `step_finish` e ausência de eventos de erro; para Antigravity, exige `result.status: SUCCESS`; para Claude, exige evento `result` sem `is_error=true`.
 2. **G1 — Mutação de código:** Avalia se a sessão alterou arquivos na árvore. Funciona como sinal diagnóstico: uma fase já implementada anteriormente pode não gerar alterações e ainda assim ser aprovada pelos gates subsequentes.
 3. **G2 — Suíte de testes:** O Ralph executa o comando de testes do projeto fora do contexto da sessão do agente. Detecta automaticamente Docker/Sail, Composer, NPM, Pytest ou utiliza o informado em `--test-cmd`.
 4. **G3 — Auditoria independente por task:** Uma sessão separada, executada em modo estritamente **somente leitura** (sandbox restrito), inspeciona o código-fonte gerado e confere cada critério de aceite com `TASK <n>: DONE` ou `TASK <n>: INCOMPLETE`. O veredito do Gate 3 tem autoridade máxima sobre qualquer declaração do implementador.

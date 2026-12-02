@@ -412,6 +412,46 @@ class DashboardServerTest(unittest.TestCase):
         self.assertIn("codex:gpt-6.2-sol", args)
         self.assertEqual(args[-1], ".spec/features/demo")
 
+    def test_live_steps_edits_tokens_merge(self):
+        run_id = "run-20261202-120000-live"
+        state_dir = self.runs_dir / run_id / "state"
+        state_dir.mkdir(parents=True, exist_ok=True)
+        (self.phases / "current").write_text(run_id, encoding="utf-8")
+
+        (state_dir / "run.tsv").write_text(
+            "META\tproject\tdemo\n"
+            "META\tengine\tcodex\n"
+            "META\tmodel\tgpt-6.2-sol\n"
+            "META\tstatus\trunning\n"
+            "META\tphase_cur\t1\n"
+            "META\tcycle\t1\n"
+            "META\tcycle_max\t3\n"
+            "PHASE\t1\trunning\t1\tpending pending pending pending\tFase 1\n"
+            "TASK\t1\t1\tpending\tTask 1\n",
+            encoding="utf-8",
+        )
+        (state_dir / "live.tsv").write_text(
+            "PHASE\t1\n"
+            "ACTIVITY\tcodex: edit Form.php\n"
+            "STEPS\t7\n"
+            "EDITS\t3\n"
+            "TOKENS\t12500\t12000\t500\t8000\n"
+            "LIVE\t1\trunning\n",
+            encoding="utf-8",
+        )
+
+        self.start_server()
+        status, data = self.request("/api/v1/runs/current")
+        self.assertEqual(status, 200)
+        meta = data["run"]["meta"]
+        self.assertEqual(meta.get("steps"), "7")
+        self.assertEqual(meta.get("edits"), "3")
+        self.assertEqual(meta.get("tokens_cycle"), "12500")
+        self.assertEqual(meta.get("tokens_in"), "12000")
+        self.assertEqual(meta.get("tokens_out"), "500")
+        self.assertEqual(meta.get("tokens_cached"), "8000")
+        self.assertEqual(meta.get("activity"), "codex: edit Form.php")
+
 
 if __name__ == "__main__":
     unittest.main()

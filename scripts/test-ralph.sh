@@ -121,14 +121,24 @@ elif [ "$name" = "agy" ]; then
     printf '%s\n' "$agy_dangerous" > "$state/agy_impl_dangerous"
   fi
 else
+  codex_last_msg=""
+  codex_args_raw="$*"
   while [[ $# -gt 0 ]]; do
     case "$1" in
       --sandbox) [ "$2" = "read-only" ] && verify=1; shift 2 ;;
       --model) model="$2"; shift 2 ;;
+      --json) outfmt="json"; shift ;;
+      --output-last-message|-o) codex_last_msg="$2"; shift 2 ;;
+      -c) shift 2 ;;
       *) shift ;;
     esac
   done
   prompt=$(cat)
+  if [ "$verify" -eq 1 ]; then
+    printf '%s\n' "$codex_args_raw" > "$state/codex_verify_args"
+  else
+    printf '%s\n' "$codex_args_raw" > "$state/codex_impl_args"
+  fi
 fi
 
 grep -q '^RALPH_VERIFY' <<< "$prompt" && verify=1
@@ -173,6 +183,19 @@ if [ "$verify" -eq 1 ]; then
   if [ "$scenario" = "verify-incomplete-once" ] && [ "$n" -eq 1 ]; then
     echo "TASK 1: INCOMPLETE — o arquivo nao foi criado"
     for i in $(seq 2 "$tasks"); do echo "TASK $i: DONE"; done
+  elif [ "$scenario" = "verify-markdown" ]; then
+    for i in $(seq 1 "$tasks"); do
+      if [ "$i" -eq 1 ]; then echo "- **TASK $i:** DONE"
+      else echo "\`TASK $i: DONE\`"; fi
+    done
+  elif [ "$scenario" = "verify-prose-once" ] && [ "$n" -eq 1 ]; then
+    echo "Verifiquei tudo e o codigo esta completo e coerente."
+  elif [ "$scenario" = "verify-prose-always" ]; then
+    echo "Verifiquei tudo, sem linhas de veredito."
+  elif [ "$scenario" = "verify-last-clean" ] && [ -n "${codex_last_msg:-}" ]; then
+    echo "grep output: TASK 1: INCOMPLETE — ruido de grep"
+    : > "$codex_last_msg"
+    for i in $(seq 1 "$tasks"); do echo "TASK $i: DONE" >> "$codex_last_msg"; done
   elif [ "$scenario" = "verify-duplicate" ]; then
     for i in $(seq 1 "$tasks"); do echo "TASK $i: DONE"; done
     for i in $(seq 1 "$tasks"); do echo "TASK $i: DONE"; done
@@ -197,10 +220,17 @@ fi
 # --- sessao de implementacao -------------------------------------------------
 n=$(bump impl_calls)
 
-emit_claude_ok()    { echo '{"type":"result","subtype":"success","is_error":false,"result":"implementado"}'; }
+emit_claude_ok()    { echo '{"type":"result","subtype":"success","is_error":false,"result":"implementado","usage":{"input_tokens":800,"output_tokens":200}}'; }
 emit_claude_limit() { echo "{\"type\":\"result\",\"subtype\":\"error\",\"is_error\":true,\"result\":\"Claude AI usage limit reached|$1\"}"; }
 emit_opencode_ok()  { echo '{"type":"text","part":{"type":"text","text":"RALPH-TASK 1 START\\nRALPH-TASK 1 DONE"}}'; echo '{"type":"step_finish","part":{"type":"step-finish"}}'; }
 emit_agy_ok()       { echo '{"event":"step_update","step_type":"tool","tool_name":"write","text_delta":"RALPH-TASK 1 START\\nRALPH-TASK 1 DONE"}'; echo '{"event":"result","result":{"status":"SUCCESS"}}'; }
+emit_codex_ok() {
+  echo '{"type":"thread.started","thread_id":"mock-thread"}'
+  echo '{"type":"turn.started"}'
+  echo '{"type":"item.completed","item":{"id":"item_1","type":"file_change","changes":[{"path":"src/impl-1.txt","kind":"add"}],"status":"completed"}}'
+  echo '{"type":"item.completed","item":{"id":"item_2","type":"agent_message","text":"RALPH-TASK 1 START\nRALPH-TASK 1 DONE"}}'
+  echo '{"type":"turn.completed","usage":{"input_tokens":1200,"cached_input_tokens":400,"output_tokens":300}}'
+}
 
 # Reproduz o stream-json real do claude para a lista de tarefas do agente:
 # TaskCreate (sem id) -> tool_result com o id -> TaskUpdate por transicao.
@@ -234,6 +264,22 @@ case "$scenario" in
       exit 1
     fi
     ;;
+  codex-hit-usage-limit)
+    if [ "$n" -eq 1 ]; then
+      echo "You've hit your usage limit. Try again later."
+      exit 1
+    fi
+    ;;
+  model-not-found-once)
+    if [ "$n" -eq 1 ]; then
+      echo '{"type":"turn.failed","error":{"message":"model_not_found: modelo invalido"}}'
+      exit 1
+    fi
+    ;;
+  fatal-auth-error)
+    echo "ERROR: 401 Unauthorized: invalid_api_key"
+    exit 1
+    ;;
 esac
 
 # stall-after-red: escreve no 1o ciclo (teste vermelho), depois trava sem
@@ -242,6 +288,7 @@ write=1
 [ "$scenario" = "empty-diff" ] && write=0
 [ "$scenario" = "already-done" ] && write=0
 [ "$scenario" = "stall-after-red" ] && [ "$n" -gt 1 ] && write=0
+[ "$scenario" = "codex-stalls-claude-works" ] && [ "$name" = "codex" ] && write=0
 
 if [ "$write" -eq 1 ]; then
   mkdir -p src
@@ -252,7 +299,11 @@ if [ "$scenario" = "false-429" ]; then
   # 429 no MEIO do log: e output de teste do projeto, nao limite de uso.
   echo "FAIL tests/HttpClientTest: expected 429 Too Many Requests, got 200"
   for i in $(seq 1 25); do echo "linha de ruido $i"; done
-  echo "Suite corrigida. Done."
+  if [ "$name" = "codex" ] && [ "$outfmt" = "json" ]; then
+    emit_codex_ok
+  else
+    echo "Suite corrigida. Done."
+  fi
   exit 0
 fi
 
@@ -304,7 +355,25 @@ elif [ "$name" = "agy" ]; then
     echo "TASK 1: DONE"
   fi
 else
-  echo "Done."
+  case "$scenario" in
+    codex-turn-failed)
+      echo '{"type":"thread.started","thread_id":"mock"}'
+      echo '{"type":"turn.failed","error":{"message":"stream aborted unexpectedly"}}'
+      ;;
+    codex-empty)
+      ;;
+    codex-no-complete)
+      echo '{"type":"thread.started","thread_id":"mock"}'
+      echo '{"type":"item.completed","item":{"id":"item_1","type":"agent_message","text":"parou no meio"}}'
+      ;;
+    codex-reconnect-ok)
+      echo '{"type":"error","message":"Reconnecting... 1/5"}'
+      emit_codex_ok
+      ;;
+    *)
+      [ "$outfmt" = "json" ] && emit_codex_ok || echo "Done."
+      ;;
+  esac
 fi
 exit 0
 MOCK
@@ -1893,6 +1962,183 @@ PH
   rc2=$(run_ralph "$d" ok --engine codex --test-cmd "$d/test.sh" ".spec/features/f1")
   assert_eq 0 "$rc2" "exit 0 na segunda execucao com caminho relativo"
   assert_eq 1 "$(cat "$d/state/impl_calls")" "segunda execucao reaproveitou o mesmo .progress (sem reimplementar)"
+fi
+
+# ---------------------------------------------------------------------------
+# 45. Codex usa --json, -c approval_policy="never", --output-last-message e
+#     valida Gate 0 (turn.failed, log vazio, ausencia de turn.completed)
+# ---------------------------------------------------------------------------
+if case_enabled codex-gate0; then
+  header "45. Codex Gate 0 rejeita turn.failed, log vazio e ausencia de turn.completed"
+  d=$(new_case codex-args)
+  rc=$(run_ralph "$d" ok --engine codex --phases 1 --test-cmd "$d/test.sh")
+  assert_eq 0 "$rc" "Codex com turn.completed retorna 0"
+  assert_contains "$d/state/codex_impl_args" "--json" "Codex impl usa --json"
+  assert_contains "$d/state/codex_impl_args" 'approval_policy="never"' "Codex impl fixa approval_policy=never"
+  assert_contains "$d/state/codex_verify_args" "--output-last-message" "Codex verify usa --output-last-message"
+  assert_contains "$d/repo/.phases/state/run.tsv" "$(printf 'META\tsteps\t1')" "run.tsv absorve contagem de passos do Codex"
+  assert_contains "$d/repo/.phases/state/run.tsv" "$(printf 'META\tedits\t1')" "run.tsv absorve contagem de edicoes do Codex"
+  assert_contains "$d/repo/.phases/state/run.tsv" "$(printf 'META\ttokens_cycle\t1500')" "run.tsv absorve tokens do ciclo do Codex"
+
+  d=$(new_case codex-turn-failed)
+  rc=$(run_ralph "$d" codex-turn-failed --engine codex --phases 1 --test-cmd "$d/test.sh" --max-cycles 1)
+  assert_eq 1 "$rc" "Codex com turn.failed e exit 0 falha no Gate 0"
+  assert_contains "$d/out.log" "turn.failed: stream aborted unexpectedly" "causa do turn.failed registrada"
+  test -f "$d/state/verify_calls" && bad "turn.failed nao queima Gate 3" || ok "turn.failed nao queima Gate 3"
+
+  d=$(new_case codex-empty)
+  rc=$(run_ralph "$d" codex-empty --engine codex --phases 1 --test-cmd "$d/test.sh" --max-cycles 1)
+  assert_eq 1 "$rc" "Codex com log vazio falha no Gate 0"
+  assert_contains "$d/out.log" "sem emitir nenhuma saida" "log vazio reportado no Gate 0"
+  test -f "$d/state/verify_calls" && bad "log vazio nao queima Gate 3" || ok "log vazio nao queima Gate 3"
+
+  d=$(new_case codex-no-complete)
+  rc=$(run_ralph "$d" codex-no-complete --engine codex --phases 1 --test-cmd "$d/test.sh" --max-cycles 1)
+  assert_eq 1 "$rc" "Codex sem turn.completed falha no Gate 0"
+  assert_contains "$d/out.log" "sem publicar o evento turn.completed" "ausencia de turn.completed reportada"
+
+  d=$(new_case codex-reconnect-ok)
+  rc=$(run_ralph "$d" codex-reconnect-ok --engine codex --phases 1 --test-cmd "$d/test.sh" --max-cycles 1)
+  assert_eq 0 "$rc" "Codex com Reconnecting transitorio seguido de turn.completed passa"
+fi
+
+# ---------------------------------------------------------------------------
+# 46. Codex stream_watch extrai passos, edicoes, tokens e RALPH-TASK
+# ---------------------------------------------------------------------------
+if case_enabled codex-stream; then
+  header "46. stream_watch interpreta eventos JSONL do Codex (passos, edicoes e tokens)"
+  d="$TMP/codex-stream"
+  mkdir -p "$d/.phases"
+  cat > "$d/.phases/phase-01.md" <<'PH'
+## Phase 1: Codex Stream
+
+- [ ] **Task:** cria formulario
+      Arquivos: `app/Forms/MainForm.php`
+- [ ] **Task:** cria teste
+      Arquivos: `tests/MainFormTest.php`
+PH
+
+  cat > "$d/codex.jsonl" <<'STREAM'
+{"type":"thread.started","thread_id":"t1"}
+{"type":"turn.started"}
+{"type":"item.started","item":{"id":"i1","type":"command_execution","command":"bash -lc ls","status":"in_progress"}}
+{"type":"item.completed","item":{"id":"i1","type":"command_execution","command":"bash -lc ls","aggregated_output":"RALPH-TASK 2 DONE\n","exit_code":0,"status":"completed"}}
+{"type":"item.completed","item":{"id":"i2","type":"file_change","changes":[{"path":"app/Forms/MainForm.php","kind":"add"}],"status":"completed"}}
+{"type":"item.completed","item":{"id":"i3","type":"agent_message","text":"RALPH-TASK 1 START\nRALPH-TASK 1 DONE\nRALPH-TASK 2 START"}}
+{"type":"turn.completed","usage":{"input_tokens":24000,"cached_input_tokens":20000,"output_tokens":500}}
+STREAM
+  (
+    RALPH_LIB_ONLY=1
+    export RALPH_LIB_ONLY
+    # shellcheck disable=SC1090
+    source "$RALPH" 2>/dev/null
+    set +e
+    PHASES_DIR="$d/.phases"
+    stream_watch "$d/codex.tsv" 1 1 phase-01.md < "$d/codex.jsonl" > /dev/null
+  )
+  assert_contains "$d/codex.tsv" "$(printf 'STEPS\t2')" "contou 2 passos sem duplicar item.started/completed"
+  assert_contains "$d/codex.tsv" "$(printf 'EDITS\t1')" "contou 1 edicao de arquivo"
+  assert_contains "$d/codex.tsv" "$(printf 'TOKENS\t24500\t24000\t500\t20000')" "registrou tokens do turn.completed"
+  assert_contains "$d/codex.tsv" "$(printf 'LIVE\t1\tdone')" "marcador RALPH-TASK 1 DONE aplicado"
+  assert_contains "$d/codex.tsv" "$(printf 'LIVE\t2\trunning')" "saida de command_execution nao promoveu task 2 para done"
+fi
+
+# ---------------------------------------------------------------------------
+# 47. Gate 3 preserva motivo completo de INCOMPLETE no prompt de correcao e
+#     em META[last_error], tolera markdown e prefere .last no Codex
+# ---------------------------------------------------------------------------
+if case_enabled verify-detail-and-format; then
+  header "47. Gate 3 preserva motivo completo, aceita markdown e usa .last"
+  d=$(new_case verify-detail)
+  rc=$(run_ralph "$d" verify-incomplete-once --engine codex --phases 1 --test-cmd "$d/test.sh" --max-cycles 2)
+  assert_eq 0 "$rc" "exit 0 apos correcao com motivo completo"
+  assert_contains "$d/repo/.phases/prompts/phase-01.cycle-2.txt" "TASK 1: INCOMPLETE — o arquivo nao foi criado" "prompt de correcao recebeu o motivo completo da task"
+
+  d=$(new_case verify-detail-error)
+  rc=$(run_ralph "$d" verify-incomplete-once --engine codex --phases 1 --test-cmd "$d/test.sh" --max-cycles 1)
+  assert_eq 1 "$rc" "exit 1 com 1 ciclo"
+  assert_contains "$d/repo/.phases/state/run.tsv" "o arquivo nao foi criado" "META[last_error] preserva o motivo da task incompleta"
+
+  d=$(new_case verify-markdown)
+  rc=$(run_ralph "$d" verify-markdown --engine codex --phases 1 --test-cmd "$d/test.sh" --max-cycles 1)
+  assert_eq 0 "$rc" "vereditos com markdown (- **TASK 1:** DONE) sao aceitos"
+
+  d=$(new_case verify-last-clean)
+  rc=$(run_ralph "$d" verify-last-clean --engine codex --phases 1 --test-cmd "$d/test.sh" --max-cycles 1)
+  assert_eq 0 "$rc" "arquivo .last isola o veredito final do ruido de grep"
+fi
+
+# ---------------------------------------------------------------------------
+# 48. Verificador em prosa (zero linhas TASK): repete apenas o Gate 3 em vez
+#     de queimar novo ciclo de implementacao
+# ---------------------------------------------------------------------------
+if case_enabled verify-prose-retry; then
+  header "48. Gate 3 em prosa repete apenas verificacao read-only"
+  d=$(new_case verify-prose-once)
+  rc=$(run_ralph "$d" verify-prose-once --engine codex --phases 1 --test-cmd "$d/test.sh" --max-cycles 3)
+  assert_eq 0 "$rc" "recuperou na repeticao read-only do verificador"
+  assert_eq 1 "$(cat "$d/state/impl_calls")" "nao abriu ciclo extra de implementacao"
+  assert_eq 2 "$(cat "$d/state/verify_calls")" "executou 1 repeticao do verificador"
+
+  d=$(new_case verify-prose-always)
+  rc=$(run_ralph "$d" verify-prose-always --engine codex --phases 1 --test-cmd "$d/test.sh" --max-cycles 3)
+  assert_eq 1 "$rc" "falhou operacionalmente sem queimar ciclos 2 e 3"
+  assert_eq 1 "$(cat "$d/state/impl_calls")" "aborta sem reimplementar quando verificador falha em formato"
+  assert_contains "$d/out.log" "BLOQUEADA" "marcou fase como bloqueada operacionalmente"
+fi
+
+# ---------------------------------------------------------------------------
+# 49. Arvore inalterada apos Gate 3 vermelho pula verificador redundante e
+#     circuito aberto evita queimar ciclo 3 com 0 edicoes consecutivas
+# ---------------------------------------------------------------------------
+if case_enabled zero-edit-circuit-breaker; then
+  header "49. arvore inalterada pula Gate 3 redundante e circuito aberto para antes do ciclo 3"
+  d=$(new_case zero-edit-cb)
+  rc=$(run_ralph "$d" empty-diff --engine codex --phases 1 --test-cmd "$d/test.sh" --max-cycles 3)
+  assert_eq 1 "$rc" "exit 1 com circuito aberto"
+  assert_eq 2 "$(cat "$d/state/impl_calls")" "parou apos 2 ciclos sem edicao (nao queimou ciclo 3)"
+  assert_eq 1 "$(cat "$d/state/verify_calls")" "nao repetiu Gate 3 sobre arvore identica"
+  assert_contains "$d/out.log" "verificador pulado" "sinalizou skip do Gate 3 redundante"
+  assert_contains "$d/out.log" "Circuito aberto" "sinalizou interrupcao por circuito aberto"
+fi
+
+# ---------------------------------------------------------------------------
+# 50. 2 ciclos seguidos sem edicao em fila multi-engine aciona failover para
+#     o proximo engine/modelo no ciclo 3
+# ---------------------------------------------------------------------------
+if case_enabled zero-edit-failover; then
+  header "50. 2 ciclos sem edicao alternam para a proxima rota da fila"
+  d=$(new_case zero-edit-failover)
+  rc=$(run_ralph "$d" codex-stalls-claude-works --phases 1 --model-queue codex:gpt-6.2-sol,claude:sonnet --test-cmd "$d/test.sh" --max-cycles 3)
+  assert_eq 0 "$rc" "exit 0 apos alternar do codex travado para claude"
+  assert_contains "$d/out.log" "Alternando para claude:sonnet" "failover por stall registrado"
+  assert_contains "$d/state/engine_model_history" "claude:sonnet" "ciclo 3 executou com a rota alternativa"
+  assert_eq 3 "$(cat "$d/state/impl_calls")" "2 ciclos no codex + 1 ciclo no claude"
+  assert_eq 2 "$(cat "$d/state/verify_calls")" "pulou verificacao redundante no ciclo 2 e verificou o ciclo 3"
+fi
+
+# ---------------------------------------------------------------------------
+# 51. Erro de modelo indisponivel aciona failover imediato; erro fatal de
+#     autenticacao aborta no ciclo 1 sem queimar ciclos 2 e 3
+# ---------------------------------------------------------------------------
+if case_enabled model-and-auth-errors; then
+  header "51. modelo invalido aciona failover imediato e erro 401 aborta no ciclo 1"
+  d=$(new_case model-failover)
+  rc=$(run_ralph "$d" model-not-found-once --phases 1 --model-queue codex:modelo-ruim,claude:sonnet --test-cmd "$d/test.sh" --max-cycles 1)
+  assert_eq 0 "$rc" "failover por model_not_found nao consumiu ciclo"
+  assert_contains "$d/out.log" "Modelo indisponivel em codex:modelo-ruim" "detectou erro de modelo"
+  assert_contains "$d/state/engine_model_history" "claude:sonnet" "alternou imediatamente para claude:sonnet"
+
+  d=$(new_case codex-hit-limit)
+  rc=$(run_ralph "$d" codex-hit-usage-limit --phases 1 --model-queue codex:gpt-6.2-sol,claude:sonnet --test-cmd "$d/test.sh" --max-cycles 1)
+  assert_eq 0 "$rc" "Codex 'hit your usage limit' acionou failover sem consumir ciclo"
+  assert_contains "$d/out.log" "Limite de uso atingido em codex:gpt-6.2-sol" "padrao de limite Codex detectado"
+
+  d=$(new_case fatal-auth)
+  rc=$(run_ralph "$d" fatal-auth-error --engine codex --phases 1 --test-cmd "$d/test.sh" --max-cycles 3)
+  assert_eq 1 "$rc" "exit 1 para erro 401"
+  assert_eq 1 "$(cat "$d/state/impl_calls")" "nao queimou ciclos 2 e 3 em erro de autenticacao"
+  assert_contains "$d/out.log" "BLOQUEADA" "abortou como erro operacional"
 fi
 
 # ---------------------------------------------------------------------------
