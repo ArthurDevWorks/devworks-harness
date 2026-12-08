@@ -619,6 +619,18 @@ class RalphStore:
                 meta["phase"] = parts[1]
             elif parts[0] == "ACTIVITY" and len(parts) >= 2:
                 meta["activity"] = "\t".join(parts[1:])
+            elif parts[0] == "STEPS" and len(parts) >= 2:
+                meta["steps"] = parts[1]
+            elif parts[0] == "EDITS" and len(parts) >= 2:
+                meta["edits"] = parts[1]
+            elif parts[0] == "TOKENS" and len(parts) >= 2:
+                meta["tokens_cycle"] = parts[1]
+                if len(parts) >= 3:
+                    meta["tokens_in"] = parts[2]
+                if len(parts) >= 4:
+                    meta["tokens_out"] = parts[3]
+                if len(parts) >= 5:
+                    meta["tokens_cached"] = parts[4]
             elif parts[0] == "LIVE" and len(parts) >= 3:
                 tasks.append({"number": parts[1], "status": parts[2]})
         return meta, tasks
@@ -630,7 +642,7 @@ class RalphStore:
             return {"version": 1, "run": None, "phases": [], "updated_at": int(time.time())}
         meta, phases, _ = self._read_tsv(state_dir / "run.tsv")
         live_meta, live_tasks = self._read_live(state_dir / "live.tsv")
-        for key in ("activity",):
+        for key in ("activity", "steps", "edits", "tokens_cycle", "tokens_in", "tokens_out", "tokens_cached"):
             if key in live_meta and live_meta[key]:
                 meta[key] = live_meta[key]
         phase_number = live_meta.get("phase")
