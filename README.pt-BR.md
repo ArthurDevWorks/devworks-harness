@@ -1,5 +1,9 @@
 # DEVWORKS Harness
 
+[Guia prático do Codex](docs/guia-pratico-codex.md) · [Resumo em PDF](docs/guia-completo-devworks-harness.pdf)
+
+> O Ralph usa Codex com acesso total e sem confirmação durante a implementação. Use um ambiente isolado, sem credenciais de produção.
+
 Executa fases planejadas com Codex, Claude Code, OpenCode ou Antigravity. O Harness mantém especificação, estado, logs e verificação no projeto; não cria commits.
 
 ## Instalação
@@ -12,12 +16,12 @@ scripts/install-platform.sh --platform all --scope project --root /caminho/do/pr
 
 ## Uso
 
-Crie e revise o plano com `plan`, detalhe uma fase com `task-builder` e execute no projeto alvo:
+Para projetos novos a partir de um PRD, execute `prd-builder` para auditar o PRD, criar o bootstrap da stack e seeds de teste e gerar `AGENTS.md`, `CLAUDE.md`, `DESIGN.md`, `docs/agents/*` e `.spec/`. Depois revise o plano com `plan`, detalhe uma fase com `task-builder` e execute no projeto alvo:
 
 ```sh
 scripts/ralph.sh                          # abre o painel Ralph Web por padrão
 scripts/ralph.sh --headless --engine codex .spec/features/exemplo/phases/01-recurso/PHASES.md
-scripts/ralph.sh --model-queue antigravity:gemini-4-argon-high,codex:gpt-6.2-sol --phases 1,2
+scripts/ralph.sh --model-queue antigravity:gemini-4-argon-high,codex:gpt-6.2-sol --phases 1,2 .spec/features/exemplo
 ```
 
 Também é possível configurar e rodar pelo terminal com `scripts/harness.sh`:

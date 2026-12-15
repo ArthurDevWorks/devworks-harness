@@ -76,6 +76,8 @@ if [ -f "$ENGINE_FILE" ]; then
   echo "Ignorando a engine legada em $ENGINE_FILE; as engines agora ficam em config/harness.json."
 fi
 
+# Mantem deteccao pelos 4 skills base para retrocompatibilidade ao promover
+# instalacoes antigas para o conjunto atual (incluindo prd-builder).
 has_skill_set() {
   local directory="$1"
   local skill

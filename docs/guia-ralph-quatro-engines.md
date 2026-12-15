@@ -35,7 +35,7 @@ Instale e autentique os engines que pretende utilizar:
 ### 1.2 Instalação do Harness no projeto-alvo
 
 A partir de um checkout central do DEVWORKS Harness, instale os Skills canônicos
-(`init`, `plan`, `task-builder` e `ai-context`) e o runtime no projeto-alvo:
+(`init`, `plan`, `task-builder`, `ai-context` e `prd-builder`) e o runtime no projeto-alvo:
 
 ```bash
 # Instala suporte a todas as engines instaladas
@@ -112,10 +112,10 @@ Para rodar diretamente no terminal sem abrir o navegador:
 
 ```bash
 # Execução direta com engine individual
-./scripts/ralph.sh --headless --engine codex .spec/features/minha-feature/PHASES.md
+./scripts/ralph.sh --headless --engine codex .spec/features/minha-feature/phases/01-recurso/PHASES.md
 
 # Fila de prioridade multi-engine com seleção de fases
-./scripts/ralph.sh --model-queue antigravity:gemini-4-argon-high,codex:gpt-6.2-sol --phases 1,3
+./scripts/ralph.sh --model-queue antigravity:gemini-4-argon-high,codex:gpt-6.2-sol --phases 1,3 .spec/features/minha-feature
 
 # Claude Code
 ./scripts/ralph.sh --engine claude .spec/features/minha-feature
@@ -164,7 +164,7 @@ scripts/harness.sh resume .spec/features/minha-feature
 | Codex | `codex exec --sandbox danger-full-access -c 'approval_policy="never"' --json` | sandbox `read-only` com `--output-last-message` |
 | Claude | `claude --dangerously-skip-permissions` | somente `Read,Glob,Grep` |
 | OpenCode | `opencode run --auto --format json` | configuração inline: apenas `read`, `glob`, `grep` |
-| Antigravity | `agy -p ... --mode accept-edits --dangerously-skip-permissions` | `--mode plan --sandbox`, sem a flag perigosa |
+| Antigravity | `agy -p ... --mode accept-edits --dangerously-skip-permissions` | Sandbox configurado pelo [adaptador Antigravity](../scripts/engines/antigravity.sh) |
 
 Codex e OpenCode recebem o prompt pelo `stdin` e publicam eventos JSONL. Antigravity usa
 `agy` em modo headless com `--output-format stream-json`. Cada sessão possui
@@ -187,9 +187,7 @@ deixar sem modelo explícito para usar o padrão da própria CLI):
 
 ## 3. O que o Ralph garante (Os quatro gates)
 
-Cada fase passa obrigatoriamente pelos quatro gates mecânicos abaixo. Se qualquer
-gate falhar, um ciclo de correção é aberto com uma **nova** sessão informando a
-causa real da falha:
+G1 é diagnóstico. Sem comando de teste, o Ralph desativa G2 e emite um aviso. A opção `--no-verify` desativa G3. Confira no log quais verificações rodaram.
 
 | Gate | Verificação |
 |---|---|
@@ -243,6 +241,8 @@ arquivos como reserva de progresso provisório até a auditoria definitiva do Ga
 ```
 
 ## 5. Retomar, limitar e controlar escopo
+
+Para retomar, mantenha a entrada original. `--phases` limpa o progresso das fases selecionadas. `--from N`, com N maior que 1, limpa o progresso da fase N em diante. Essas opções preservam os arquivos já alterados.
 
 ```bash
 # Executa apenas fases específicas (ex: apenas as fases 1 e 3)

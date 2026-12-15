@@ -218,7 +218,7 @@ def build_complete_story() -> list:
                 ["Fila multi-engine e failover", "Implementada prioridade cross-engine sem queimar ciclos"],
                 ["Ralph Web & launcher", "Padrão no ralph.sh com seleção de fases e parada ativa"],
                 ["Gates mecânicos e histórico", "Implementados G0 (conclusão), G1 (mutação), G2 (testes), G3 (auditoria)"],
-                ["Skills canônicos e Task Builder", "Implementados: init, plan, task-builder e ai-context"],
+                ["Skills canônicos e Task Builder", "Implementados: init, plan, task-builder, ai-context e prd-builder"],
                 ["CLI harness e atualização", "Implementados: scripts/harness.sh e update-platform.sh"],
             ],
             [65, 109],
@@ -256,7 +256,7 @@ def build_complete_story() -> list:
         para("Mantenha uma cópia central do DEVWORKS Harness fora dos projetos atendidos. Os scripts são chamados a partir da raiz do projeto-alvo."),
         code("git clone <url-interno-ou-github>/devworks-harness.git\ncd devworks-harness\ngit switch main\nchmod +x scripts/*.sh scripts/engines/*.sh"),
         para("Instalar os Skills e Runtime no projeto", "Sub"),
-        para("O Harness instala os quatro Skills canônicos (init, plan, task-builder e ai-context), scripts, adaptadores e dashboard. Aceita --platform all para todas as CLIs ou lista separada por vírgula (ex: --platform codex,antigravity). Registra as engines em config/harness.json."),
+        para("O Harness instala as cinco skills (init, plan, task-builder, ai-context e prd-builder), scripts, adaptadores e dashboard. Aceita --platform all para todas as CLIs ou lista separada por vírgula (ex: --platform codex,antigravity). Registra as engines em config/harness.json."),
         code("INSTALLER=/caminho/devworks-harness/scripts/install-platform.sh\nPROJECT=/caminho/do/projeto-alvo\n\"$INSTALLER\" --platform all --scope project --root \"$PROJECT\"\n# Atualização posterior sem tocar em arquivos de trabalho:\n/caminho/devworks-harness/scripts/update-platform.sh --root \"$PROJECT\""),
         grid(
             ["--platform", "Executável", "Destino no projeto"],
@@ -285,7 +285,7 @@ def build_complete_story() -> list:
                 ["config/harness.json", "Engines habilitadas, filas de prioridade e limites"],
                 ["scripts/ralph-watch.sh", "Painel de terminal"],
                 ["scripts/ralph-web.sh", "Dashboard web local"],
-                ["skills/", "Fonte canônica: init, plan, task-builder e ai-context"],
+                ["skills/", "Fonte canônica: init, plan, task-builder, ai-context e prd-builder"],
                 ["commands/ e agents/", "Adaptador de compatibilidade do plugin Claude"],
             ],
             [61, 113],
@@ -645,7 +645,7 @@ def build_story() -> list:
     story: list = [
         Spacer(1, 4 * mm),
         para("DEVWORKS HARNESS", "Kicker"),
-        para("GUIA PRATICO DE USO", "TitleDark"),
+        para("GUIA PRÁTICO DE USO", "TitleDark"),
         para("Instale Skills e scripts, documente o projeto, planeje a entrega, detalhe as fases e execute com Ralph Web ou CLI.", "Body"),
         callout("FLUXO", "Instalar -> documentar -> planejar -> task-builder -> executar (Ralph Web / CLI) -> revisar diff", GREEN),
         Spacer(1, 3 * mm),
@@ -653,8 +653,8 @@ def build_story() -> list:
 
     story += section("1", "Instale os Skills e Runtime", "MULTI-ENGINE")
     story += [
-        para("Entre no projeto-alvo e rode o instalador central. Ele copia os Skills canônicos, Ralph e dashboard para o projeto e registra as engines em config/harness.json:"),
-        code("cd /caminho/do/projeto\n# Instala todas as CLIs (ou ex: --platform codex,antigravity)\n/caminho/devworks-harness/scripts/install-platform.sh \\\n  --platform all \\\n  --scope project \\\n  --root ."),
+        para("Use Git, Bash 4+, Python 3 e a CLI autenticada. Na raiz do projeto, confira o destino com --check e repita sem essa opção para instalar. Troque codex por all para usar todas as CLIs disponíveis."),
+        code('HARNESS="/caminho/devworks-harness"\n"$HARNESS/scripts/install-platform.sh" --platform codex --root . --check\n"$HARNESS/scripts/install-platform.sh" --platform codex --root .'),
         grid(
             ["PLATFORM", "CLI", "Skills no projeto"],
             [
@@ -666,26 +666,26 @@ def build_story() -> list:
             [40, 40, 94],
             font="Tiny",
         ),
-        para("Para atualizar o harness sem alterar arquivos de trabalho: scripts/update-platform.sh."),
-        para("2. Documente o código existente", "Sub"),
-        para("Abra o projeto na engine escolhida e envie este pedido:"),
-        code("Use o Skill ai-context. Analise o código que já existe e gere a documentação de contexto do projeto. Não implemente mudanças."),
-        para("Use em projeto legado. Para um projeto novo, comece pelo Skill init."),
+        para("Para atualizar, use scripts/update-platform.sh --root . da cópia central. Revise as personalizações antes de substituir arquivos."),
+        para("2. Escolha o ponto de partida", "Sub"),
+        para("Abra o Codex no projeto e escolha uma das três opções conforme o contexto."),
+        code("$ai-context Documente o código existente e preserve regras manuais.\n$init Organize a ideia de reservas em histórias e fases.\n$prd-builder Audite docs/prd.md antes de criar a aplicação e os dados de teste."),
+        para("Com prd-builder, revise o plano gerado em .spec/features/mvp/. Se já estiver aprovado, siga para a etapa 4 com o slug mvp."),
         para("3. Planeje a entrega", "Sub"),
-        code("Use o Skill plan para planejar: descreva aqui o objetivo, as regras e os critérios de aceite. Leia AGENTS.md e docs/agents/. Não implemente código."),
+        code("$plan Planeje um filtro por situação com o slug minha-feature.\nPreserve permissões e paginação. Inclua testes e critérios de aceite."),
         para("Revise e aprove SPEC.md e PLAN.md em .spec/features/minha-feature/ antes de seguir."),
         PageBreak(),
     ]
 
     story += section("4", "Detalhe as fases", "TASK BUILDER")
     story += [
-        para("Depois de aprovar o PLAN.md, peça arquivos executáveis para as fases aprovadas:"),
-        code("Use o Skill task-builder para detalhar as fases aprovadas em .spec/features/minha-feature/PLAN.md. Gere um PHASES.md por fase, sem implementar."),
-        para("Revise os arquivos em .spec/features/minha-feature/phases/ antes de executar."),
+        para("Após aprovar o plano, detalhe uma fase por vez na conversa do Codex."),
+        code("$task-builder Detalhe apenas a fase 1 de .spec/features/minha-feature/.\nInclua riscos, arquivos e testes. Aguarde revisão antes da execução."),
+        para("Confira o PHASES.md e substitua o caminho do exemplo pelo arquivo aprovado."),
         para("5. Execute com Ralph Web ou CLI", "Sub"),
-        callout("ATENCAO", "O Ralph executa fases sem interação e pode alterar arquivos. Confira branch e repo antes de iniciar; ele não cria commits.", YELLOW),
-        code("# Sem flags: abre o painel interativo Ralph Web por padrão\nscripts/ralph.sh\n\n# Terminal: fila multi-engine e fases específicas\nscripts/ralph.sh --model-queue antigravity,codex --phases 1,3 .spec/features/minha-feature\n\n# Menu e assistente CLI\nscripts/harness.sh configure | run | resume"),
-        para("Fila de prioridade: em caso de limite/cota (429), o Ralph avança automaticamente para o próximo modelo/engine sem queimar ciclo de correção."),
+        callout("ATENÇÃO", "Na implementação, o Codex recebe acesso total sem pedir confirmação. Isole o ambiente e remova o acesso a serviços de produção.", YELLOW),
+        code('FASE=".spec/features/minha-feature/phases/01-filtro/PHASES.md"\nscripts/ralph.sh --headless --engine codex "$FASE"\n\n# Para retomar a mesma entrada depois de uma interrupção\nscripts/harness.sh resume --engine codex "$FASE"'),
+        para("Confira se o Gate 2 executou os testes. Se o Ralph não detectar a suíte, indique o comando do projeto com --test-cmd. O Gate 3 revisa as tarefas em outra sessão."),
         para("6. Acompanhe e controle no Ralph Web", "Sub"),
         para("Acesse http://127.0.0.1:7331 (iniciado por scripts/ralph.sh ou scripts/ralph-web.sh .): permite configurar filas de modelos, filtrar fases, acompanhar logs ao vivo e parar o run pelo botão 'Encerrar Ralph'."),
         para("Quando terminar", "Sub"),

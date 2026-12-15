@@ -20,7 +20,7 @@ Uso: scripts/install-platform.sh --platform <engines> [--scope project|user] [--
   --root DIR             diretorio do projeto-alvo (padrao: diretorio atual)
   --check                valida CLIs e destinos sem alterar arquivos
 
-Instala os Skills canônicos init, plan, task-builder e ai-context. No escopo
+Instala os Skills canônicos init, plan, task-builder, ai-context e prd-builder. No escopo
 project, instala também scripts/ralph.sh, scripts/ralph-web.sh,
 scripts/ralph-watch.sh, adapters, dashboard e configuração (incluindo as
 engines habilitadas em config/harness.json) no projeto-alvo.
@@ -143,7 +143,7 @@ SKILLS_DIR="$SCRIPT_DIR/../skills"
 HARNESS_ROOT="$(cd "$SCRIPT_DIR/.." && pwd -P)"
 
 missing_skills=()
-for skill in init plan task-builder ai-context; do
+for skill in init plan task-builder ai-context prd-builder; do
   [ -s "$SKILLS_DIR/$skill/SKILL.md" ] || missing_skills+=("$skill")
 done
 if [ "${#missing_skills[@]}" -gt 0 ]; then
@@ -198,7 +198,7 @@ fi
 
 for dest in "${DESTS[@]}"; do
   mkdir -p "$dest"
-  for skill in init plan task-builder ai-context; do
+  for skill in init plan task-builder ai-context prd-builder; do
     mkdir -p "$dest/$skill"
     cp -R "$SKILLS_DIR/$skill/." "$dest/$skill/"
   done
@@ -287,4 +287,4 @@ for platform in "${PLATFORMS[@]}"; do
     echo "Claude Code: os comandos legados do plugin continuam preservados."
   fi
 done
-echo "Use init, plan, task-builder ou ai-context conforme a interface da plataforma."
+echo "Use init, plan, task-builder, ai-context ou prd-builder conforme a interface da plataforma."

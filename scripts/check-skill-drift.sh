@@ -5,7 +5,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 FAIL=0
 
-for skill in init plan task-builder ai-context; do
+for skill in init plan task-builder ai-context prd-builder; do
   file="$ROOT/skills/$skill/SKILL.md"
   if [ ! -s "$file" ]; then
     echo "ERRO: skill canônico ausente: $file" >&2
@@ -25,7 +25,7 @@ for platform in codex claude opencode antigravity; do
     FAIL=1
     continue
   fi
-  for skill in init plan task-builder ai-context; do
+  for skill in init plan task-builder ai-context prd-builder; do
     if ! grep -q "skills/$skill" "$adapter"; then
       echo "ERRO: $adapter não referencia skills/$skill" >&2
       FAIL=1

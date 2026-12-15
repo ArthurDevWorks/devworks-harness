@@ -14,6 +14,7 @@ Thumbs.db
 .phases/
 
 docs/*
+!docs/guia-pratico-codex.md
 !docs/guia-ralph-quatro-engines.md
 !docs/guia-completo-devworks-harness.md
 !docs/guia-completo-devworks-harness.pdf
